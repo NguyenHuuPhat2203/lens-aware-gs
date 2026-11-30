@@ -94,29 +94,32 @@ def build_camera(pose: TestPose, znear: float = 0.01, zfar: float = 100.0, devic
                            pose.image_name, znear, zfar, device)
 
 
-def fit_vignette(image_dir: Path | str, cx: float, cy: float, width: int, height: int,
+def photo_paths(image_dir: Path | str) -> list:
+    return sorted(p for p in Path(image_dir).iterdir() if p.suffix.lower() in IMAGE_SUFFIXES)
+
+
+def fit_vignette(photos, cx: float, cy: float, width: int, height: int,
                  dark: float = 32.0) -> Optional[Tuple[float, float, float, float]]:
     """Mechanical vignetting = soft cut-off of the lens' image circle: V(p) = sigmoid((R - |p - o|) / s).
 
-    Estimated from the mean of all photos of the camera at 1/4 resolution (scene content averages
-    out): ratio of the mean to its smooth interior trend (quadratic in log luminance, r < 0.75),
-    fitted on the outer band r > 0.7 (r = distance to the principal point / half-diagonal).
-    Returns (ox, oy, R, s) in full-resolution pixels, or None unless at least two frame corners are
-    darker than `dark`/255 in EVERY photo, so content brightness gradients cannot fake a cut-off
-    (HCM scenes). HNI0131 / HNI0265 (same drone): o - pp = (+4, -14) / (+3, -12) px,
+    photos: all photos of the camera (paths or binary file objects). Estimated from their mean at 1/4
+    resolution (scene content averages out): ratio of the mean to its smooth interior trend (quadratic
+    in log luminance, r < 0.75), fitted on the outer band r > 0.7 (r = distance to the principal point /
+    half-diagonal). Returns (ox, oy, R, s) in full-resolution pixels, or None unless at least two frame
+    corners are darker than `dark`/255 in EVERY photo, so content brightness gradients cannot fake a
+    cut-off (HCM scenes). HNI0131 / HNI0265 (same drone): o - pp = (+4, -14) / (+3, -12) px,
     R = 794 / 796 px, s = 7.7 px; it cross-validates (odd vs even photos) 10x better than V = 1.
     """
-    paths = sorted(p for p in Path(image_dir).iterdir() if p.suffix.lower() in IMAGE_SUFFIXES)
     acc = top = None
-    for path in paths:
-        with Image.open(path) as im:
+    for photo in photos:
+        with Image.open(photo) as im:
             im.draft("L", (width // 4, height // 4))  # JPEG decodes at 1/4 scale directly
             y = np.asarray(im.convert("L"), dtype=np.float32)
         acc = y.copy() if acc is None else acc + y
         top = y.copy() if top is None else np.maximum(top, y)
     if (top[[0, 0, -1, -1], [0, -1, 0, -1]] < dark).sum() < 2:
         return None
-    mean = acc / len(paths)
+    mean = acc / len(photos)
     sh, sw = mean.shape
     ys, xs = np.mgrid[0:sh, 0:sw].astype(np.float32)
     xs, ys = (xs + 0.5) * width / sw - 0.5, (ys + 0.5) * height / sh - 0.5  # full-resolution pixel coordinates
@@ -152,7 +155,11 @@ class Lens:
     The vignette (fit_vignette; None = 1) reproduces the always-black frame corners of those scenes,
     so neither the score loses them nor lens training asks the Gaussians to (dark floaters).
     The same operator renders test views, held-out views and, with TrainConfig.lens_distortion,
-    the training prediction compared with raw photos.
+    the training prediction compared with raw photos. Ablations (TrainConfig.lens_*): no vignette,
+    no canvas pad, another grid_sample interpolation, k = 0 (raw photos treated as pinhole).
+
+    Pixel convention (COLMAP, and 3DGS whose optical axis lands at pixel index cx - 0.5): pixel index
+    i covers [i, i+1), so its centre has coordinate i + 0.5.
     """
 
     f: float
@@ -164,10 +171,14 @@ class Lens:
     pad_y: int
     grid: torch.Tensor  # (1, height, width, 2): output pixel -> padded canvas, grid_sample units
     vignette: Optional[torch.Tensor] = None  # (1, height, width) in [0, 1]; None = no vignetting
+    mode: str = "bicubic"  # grid_sample interpolation
 
     @classmethod
-    def from_scene(cls, raw_dir: Path | str, device: str = "cuda") -> "Lens":
-        """Camera of a competition train/ folder: sparse/0/cameras.bin, vignette from images/."""
+    def from_scene(cls, raw_dir: Path | str, device: str = "cuda", vignette: bool = True, pad: bool = True,
+                   interp: str = "bicubic", ignore_k: bool = False) -> "Lens":
+        """Camera of a competition train/ folder: sparse/0/cameras.bin, vignette from images/.
+        vignette=False: V = 1; pad=False: no canvas margin (barrel corners clamp to the frame border);
+        interp: grid_sample mode; ignore_k: k1 = k2 = 0."""
         raw_dir = Path(raw_dir)
         cameras_bin = raw_dir / "sparse" / "0" / "cameras.bin"
         model_id, width, height, params = read_first_camera(cameras_bin)
@@ -175,28 +186,30 @@ class Lens:
             raise ValueError(f"{cameras_bin}: camera model {model_id} is not SIMPLE_RADIAL/RADIAL (competition data is)")
         f, cx, cy = params[:3]
         ks = params[3 : 3 + _RADIAL_MODELS[model_id]]
-        k1, k2 = ks[0], (ks[1] if len(ks) > 1 else 0.0)
-        # invert the distortion per output pixel by fixed-point iteration: contraction ~|2k r^2|,
+        k1, k2 = (0.0, 0.0) if ignore_k else (ks[0], ks[1] if len(ks) > 1 else 0.0)
+        # invert the distortion per output pixel centre by fixed-point iteration: contraction ~|2k r^2|,
         # converges for this data's k in [-0.115, +0.014]
         ys, xs = torch.meshgrid(torch.arange(height, dtype=torch.float64), torch.arange(width, dtype=torch.float64), indexing="ij")
-        xd, yd = (xs - cx) / f, (ys - cy) / f
+        xd, yd = (xs + 0.5 - cx) / f, (ys + 0.5 - cy) / f
         xu, yu = xd.clone(), yd.clone()
         for _ in range(20):
             r2 = xu * xu + yu * yu
             scale = 1.0 + k1 * r2 + k2 * r2 * r2
             xu, yu = xd / scale, yd / scale
-        sx, sy = xu * f + cx, yu * f + cy  # source pixel in the unpadded pinhole frame
-        # +2 px keeps the bicubic support on the canvas
-        pad_x = int(np.ceil(max(0.0, -sx.min().item(), sx.max().item() - (width - 1)))) + 2
-        pad_y = int(np.ceil(max(0.0, -sy.min().item(), sy.max().item() - (height - 1)))) + 2
+        sx, sy = xu * f + cx - 0.5, yu * f + cy - 0.5  # source pixel INDEX in the unpadded pinhole frame
+        if pad:  # +2 px keeps the bicubic support on the canvas
+            pad_x = int(np.ceil(max(0.0, -sx.min().item(), sx.max().item() - (width - 1)))) + 2
+            pad_y = int(np.ceil(max(0.0, -sy.min().item(), sy.max().item() - (height - 1)))) + 2
+        else:
+            pad_x = pad_y = 0
         gx = 2.0 * (sx + pad_x) / (width + 2 * pad_x - 1) - 1.0
         gy = 2.0 * (sy + pad_y) / (height + 2 * pad_y - 1) - 1.0
-        vignette = None
-        circle = fit_vignette(raw_dir / "images", cx, cy, width, height)
+        vig = None
+        circle = fit_vignette(photo_paths(raw_dir / "images"), cx, cy, width, height) if vignette else None
         if circle is not None:
             ox, oy, radius, soft = circle
-            vignette = torch.sigmoid((radius - torch.hypot(xs - ox, ys - oy)) / soft)[None].float().to(device)
-        return cls(f, cx, cy, width, height, pad_x, pad_y, torch.stack([gx, gy], dim=-1)[None].float().to(device), vignette)
+            vig = torch.sigmoid((radius - torch.hypot(xs - ox, ys - oy)) / soft)[None].float().to(device)
+        return cls(f, cx, cy, width, height, pad_x, pad_y, torch.stack([gx, gy], dim=-1)[None].float().to(device), vig, interp)
 
     def camera(self, w2c: np.ndarray, image_name: str = "", device: str = "cuda") -> Camera:
         """Pinhole camera of the padded canvas for a COLMAP world-to-camera matrix."""
@@ -205,8 +218,8 @@ class Lens:
 
     def image(self, canvas: torch.Tensor) -> torch.Tensor:
         """(3, H+2pad_y, W+2pad_x) canvas render -> (3, H, W) image of this camera. Differentiable.
-        Bicubic: bilinear blurs enough to cost ~0.03 LPIPS (measured on HCM0181)."""
-        out = torch.nn.functional.grid_sample(canvas[None], self.grid, mode="bicubic", padding_mode="border", align_corners=True)[0]
+        Bicubic by default: bilinear blurs enough to cost ~0.03 LPIPS (measured on HCM0181)."""
+        out = torch.nn.functional.grid_sample(canvas[None], self.grid, mode=self.mode, padding_mode="border", align_corners=True)[0]
         return out if self.vignette is None else out * self.vignette
 
 
@@ -215,8 +228,10 @@ def demo() -> None:
     (2) off-centre cx projects the optical axis to pixel (cx, cy);
     (3) camera_center equals -R^T t;
     (4) Lens: pincushion keeps the principal point, pulls corners in, needs only the bicubic margin;
-        barrel gets a pad keeping every sample on the canvas; k=0 is the identity; gradients flow;
-    (5) vignette: a known image-circle cut-off is recovered from photos, none is invented without one."""
+        barrel gets a pad keeping every sample on the canvas; pixel centres (index + 0.5) make a centred
+        principal point map the frame symmetrically; k=0 is the identity; gradients flow;
+    (5) vignette: a known image-circle cut-off is recovered from photos, none is invented without one;
+    (6) ablations: ignore_k = identity, pad=False = no margin, vignette=False, bilinear identity."""
     import struct
     import tempfile
 
@@ -255,8 +270,8 @@ def demo() -> None:
             Image.fromarray(photo).save(root / "images" / f"{i:02d}.png")
         return root
 
-    def lens(k: float) -> Lens:  # 20x10 camera, f=10, principal point (10, 5), plain grey photos
-        return Lens.from_scene(scene(k, 20, 10, 10.0, [np.full((10, 20, 3), 128, np.uint8)] * 2), device="cpu")
+    def lens(k: float, **kw) -> Lens:  # 20x10 camera, f=10, principal point (10, 5), plain grey photos
+        return Lens.from_scene(scene(k, 20, 10, 10.0, [np.full((10, 20, 3), 128, np.uint8)] * 2), device="cpu", **kw)
 
     def source_px(ln: Lens, row: int, col: int):  # output pixel -> source pixel in the unpadded frame
         gx, gy = ln.grid[0, row, col].tolist()
@@ -266,7 +281,7 @@ def demo() -> None:
     assert pin.grid.shape == (1, 10, 20, 2) and (pin.pad_x, pin.pad_y) == (2, 2)  # sources inside the frame
     assert pin.vignette is None  # bright corners: no cut-off
     sx, sy = source_px(pin, 5, 10)
-    assert abs(sx - 10) < 1e-4 and abs(sy - 5) < 1e-4, (sx, sy)  # principal point fixed
+    assert abs(sx - 10) < 1e-3 and abs(sy - 5) < 1e-3, (sx, sy)  # pixel (10, 5) centre is 0.5 px off the principal point
     assert 0 < source_px(pin, 0, 0)[0] < 10  # corner pulled towards the centre
     canvas_cam = pin.camera(pose.world_to_camera, device="cpu")
     assert (canvas_cam.image_width, canvas_cam.image_height) == (24, 14)
@@ -275,6 +290,8 @@ def demo() -> None:
     barrel = lens(-0.1)
     assert source_px(barrel, 0, 0)[0] < 0 and barrel.pad_x > 2  # corner sees beyond the pinhole frame
     assert barrel.grid.abs().max() <= 1.0  # ... but every sample lands on the padded canvas
+    (lx, ty), (rx, by) = source_px(barrel, 0, 0), source_px(barrel, 9, 19)
+    assert abs(lx + rx - 19) < 1e-4 and abs(ty + by - 9) < 1e-4, (lx, rx, ty, by)  # symmetric about index 9.5 / 4.5
 
     ident = lens(0.0)
     img = torch.rand(3, 10, 20)
@@ -283,17 +300,24 @@ def demo() -> None:
     assert torch.allclose(out, img, atol=1e-5)
     out.sum().backward()  # lens_distortion trains through the warp: each output pixel routes gradient 1 back
     assert abs(canvas.grad.sum().item() - out.numel()) < 1e-3
+    assert torch.allclose(lens(0.0, interp="bilinear").image(canvas.detach()), img, atol=1e-5)
+
+    no_k = lens(-0.1, ignore_k=True)
+    assert np.allclose(source_px(no_k, 0, 0), (0.0, 0.0), atol=1e-4) and no_k.pad_x == 2
+    no_pad = lens(-0.1, pad=False)
+    assert (no_pad.pad_x, no_pad.pad_y) == (0, 0) and no_pad.grid.abs().max() > 1.0  # corners clamp to the border
 
     rng = np.random.default_rng(0)
     yy, xx = np.mgrid[0:240, 0:320]
     true_v = 1.0 / (1.0 + np.exp(-(180.0 - np.hypot(xx - 166.0, yy - 112.0)) / 4.0))  # o = pp + (6, -8), R=180, s=4
     photos = [(rng.uniform(60, 200, (240, 320, 1)) * true_v[..., None]).repeat(3, 2).astype(np.uint8) for _ in range(8)]
-    ox, oy, radius, soft = fit_vignette(scene(0.0, 320, 240, 300.0, photos) / "images", 160.0, 120.0, 320, 240)
+    ox, oy, radius, soft = fit_vignette(photo_paths(scene(0.0, 320, 240, 300.0, photos) / "images"), 160.0, 120.0, 320, 240)
     assert abs(ox - 166) < 2 and abs(oy - 112) < 2 and abs(radius - 180) < 2 and soft < 6, (ox, oy, radius, soft)
     vig = Lens.from_scene(scene(0.0, 320, 240, 300.0, photos), device="cpu")
     assert vig.vignette[0, 120, 160] > 0.99 and vig.vignette[0, 0, 0] < 0.05
+    assert Lens.from_scene(scene(0.0, 320, 240, 300.0, photos), device="cpu", vignette=False).vignette is None
     flat = vig.image(torch.ones(3, 240 + 2 * vig.pad_y, 320 + 2 * vig.pad_x))
     assert flat[:, 0, 0].max() < 0.05 and flat[:, 120, 160].min() > 0.99  # the camera images the black corners
     no_cut = [np.full((240, 320, 3), 128, np.uint8), rng.uniform(60, 200, (240, 320, 3)).astype(np.uint8)]
-    assert fit_vignette(scene(0.0, 320, 240, 300.0, no_cut) / "images", 160.0, 120.0, 320, 240) is None
+    assert fit_vignette(photo_paths(scene(0.0, 320, 240, 300.0, no_cut) / "images"), 160.0, 120.0, 320, 240) is None
     print("cameras.demo: OK")

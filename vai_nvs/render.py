@@ -13,9 +13,9 @@ import torch
 from PIL import Image
 from tqdm import tqdm
 
-from vai_nvs.cameras import Lens, build_camera
+from vai_nvs.cameras import build_camera
 from vai_nvs.test_poses import load_test_poses
-from vai_nvs.train import TrainConfig, add_gs_repo_to_path, apply_exposure, load_config, nearest_index
+from vai_nvs.train import TrainConfig, add_gs_repo_to_path, apply_exposure, load_config, make_lens, nearest_index
 
 
 def load_gaussians(gs_repo: Path | str, model_path: Path | str, iteration: int = -1):
@@ -59,8 +59,8 @@ def render_test_poses(
     """Render all poses; file names follow image_name in the CSV unless save_extension
     (e.g. '.png') overrides the extension. iteration=-1 loads the latest checkpoint.
     raw_dir = the scene's ORIGINAL competition train/ folder: renders go through its camera
-    (cameras.Lens: radial distortion + vignetting) so they align with the GT photos
-    (~+2 dB on SIMPLE_RADIAL data). Models trained with train_test_exp get the exposure of the
+    (train.make_lens: radial distortion + vignetting, with the run's lens_* ablations) so they align with
+    the GT photos (~+2 dB on SIMPLE_RADIAL data). Models trained with train_test_exp get the exposure of the
     nearest train camera."""
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -71,7 +71,7 @@ def render_test_poses(
     if cfg.train_test_exp:
         names, centers, exposures = load_train_exposures(model_path)
         exposure_of = lambda pose: exposures[names[nearest_index(centers, pose.camera_center)]]  # noqa: E731
-    lens = Lens.from_scene(raw_dir) if raw_dir else None
+    lens = make_lens(raw_dir, cfg) if raw_dir else None
 
     poses = load_test_poses(test_poses_csv)
     saved: List[Path] = []

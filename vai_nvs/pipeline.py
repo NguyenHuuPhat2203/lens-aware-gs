@@ -1,4 +1,4 @@
-"""End-to-end: undistort -> (depth prior) -> train (vai_nvs.train subprocess) -> render -> validate -> zip."""
+"""End-to-end: undistort -> (depth prior) -> train (vai_nvs.train subprocess) -> render -> score (public GT) -> validate -> zip."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from vai_nvs.depth_prior import make_depth_prior
+from vai_nvs.metrics import evaluate_scene, mean_row
 from vai_nvs.preprocess_colmap import prepare_train_dir
 from vai_nvs.render import render_test_poses
 from vai_nvs.scenes import discover_scenes
@@ -96,7 +97,8 @@ def run_pipeline(
     on_checkpoint: Optional[Callable[[Path], None]] = None,
 ) -> Path:
     """checkpoint_every > 0: each trainer saves output_root/models/<scene>/checkpoint.pth every N iterations
-    and hands it to on_checkpoint (e.g. push to remote storage); a later run finding it there continues."""
+    and hands it to on_checkpoint (e.g. push to remote storage); a later run finding it there continues.
+    Scenes with test GT are scored right after rendering -> models/<scene>/test_per_image.csv."""
     scenes = [s for s in discover_scenes(data_root, split) if not scene_ids or s.scene_id in scene_ids]
     if not scenes:
         raise FileNotFoundError(f"No scenes under {data_root} (split={split}, scene_ids={scene_ids})")
@@ -108,14 +110,19 @@ def run_pipeline(
             if not (model_path / "train_config.json").is_file():
                 raise FileNotFoundError(f"Missing trained model for {scene.scene_id}: {model_path}")
         else:
-            source_dir = prepare_train_dir(scene.train_dir, colmap_exe=colmap_exe)
+            source_dir = prepare_train_dir(scene.train_dir, colmap_exe=colmap_exe, interp=train_cfg.undistort_interp)
             if train_cfg.depths:
                 make_depth_prior(gs_repo, source_dir)
             summary = train_scene(gs_repo, source_dir, scene.train_dir, model_path, train_cfg, checkpoint_every, on_checkpoint)
             print(f"{scene.scene_id}: {summary}")
+        poses = load_test_poses(scene.test_poses_csv)
         render_test_poses(gs_repo, model_path, scene.test_poses_csv, renders_root / scene.scene_id,
                           iteration=-1, save_extension=save_extension,
                           raw_dir=scene.train_dir)
+        if scene.test_images_dir and save_extension is None:
+            m = mean_row(evaluate_scene(renders_root / scene.scene_id, scene.test_images_dir, [p.image_name for p in poses],
+                                        model_path / "test_per_image.csv"))
+            print(f"{scene.scene_id} test({len(poses)}): PSNR={m['psnr']:.2f} SSIM={m['ssim']:.4f} LPIPS={m['lpips']:.4f} Score={m['score']:.4f}")
 
     pose_map = {s.scene_id: load_test_poses(s.test_poses_csv) for s in scenes}
     print_report(validate_submission_dir(renders_root, pose_map))

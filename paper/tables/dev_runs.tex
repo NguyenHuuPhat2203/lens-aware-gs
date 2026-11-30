@@ -1,0 +1,18 @@
+\begin{tabular}{llrlccccr}
+\toprule
+Scene & Configuration & Iter. & Domain & PSNR & SSIM & LPIPS & Score & \#G (M) \\
+\midrule
+HCM0181 & grad=0.00015, lens & 7k & raw & 21.75 & 0.7660 & 0.1711 & 0.6919 & 7.09 \\
+HCM0181 & lens & 7k & raw & 21.67 & 0.7600 & 0.1821 & 0.6852 & 4.93 \\
+HCM0181 & upstream defaults & 7k & raw & 21.95 & 0.7399 & 0.2465 & 0.6551 & 3.50 \\
+HCM0181 & grad=0.00015, lens & 30k & raw & 23.00 & 0.8176 & 0.1035 & 0.7419 & 6.00 \\
+HCM0181 & grad=0.00015, until=20000 & 7k & undist & 24.04 & 0.8483 & 0.1168 & 0.7520 & 5.01 \\
+HCM0181 & depth & 7k & undist & 23.89 & 0.8446 & 0.1230 & 0.7475 & 3.50 \\
+HCM0181 & exp & 7k & undist & 23.71 & 0.8388 & 0.1288 & 0.7424 & 3.15 \\
+HCM0181 & lpips=0.1, grad=0.00015, until=20000, depth, exp & 7k & undist & 22.76 & 0.8105 & 0.1405 & 0.7235 & 3.00 \\
+HCM0181 & grad=0.00015 & 30k & undist & 25.41 & 0.8804 & 0.0771 & 0.7857 & 6.00 \\
+HCM0181 & upstream defaults & 30k & undist & 25.32 & 0.8788 & 0.0798 & 0.7837 & 4.37 \\
+HCM0193 & grad=0.00015, until=20000 & 7k & undist & 26.69 & 0.8583 & 0.1261 & 0.7672 & 5.50 \\
+HCM0193 & upstream defaults & 7k & undist & 25.77 & 0.8520 & 0.1353 & 0.7561 & 3.80 \\
+\bottomrule
+\end{tabular}

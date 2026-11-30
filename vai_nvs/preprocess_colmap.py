@@ -7,6 +7,9 @@ image file for every registered pose, so we
      drop 3D points that lose their tracks, re-import as BIN;
   2. run `colmap image_undistorter` on the filtered model;
   3. move sparse/*.bin into sparse/0/ (3DGS layout).
+Optionally (TrainConfig.undistort_interp = bilinear | lanczos) the undistorted images are then
+re-resampled from the raw photos with OpenCV: same PINHOLE camera and geometry as COLMAP, only the
+interpolation differs (baseline isolating resampling blur from the lens geometry).
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ from typing import Optional, Set, Tuple
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
 PINHOLE_MODEL_IDS = {0, 1}  # SIMPLE_PINHOLE, PINHOLE
+UNDISTORT_INTERPS = {"colmap": None, "bilinear": "INTER_LINEAR", "lanczos": "INTER_LANCZOS4"}  # -> cv2 flag
 
 
 def list_image_names(image_dir: Path) -> Set[str]:
@@ -104,20 +108,79 @@ def filter_sparse_model(src_sparse: Path, dst_sparse: Path, allowed_names: Set[s
     return len(kept_ids)
 
 
+def undistort_maps(raw_cam: Tuple[int, int, int, Tuple[float, ...]], pinhole_cam: Tuple[int, int, int, Tuple[float, ...]]):
+    """cv2.remap maps (float32 (H, W) x and y pixel indices into the raw photo) for every pixel of a pinhole
+    camera: the raw pixel seeing the same ray. Cameras are read_first_camera tuples; raw = SIMPLE_RADIAL /
+    RADIAL, pinhole = SIMPLE_PINHOLE / PINHOLE. Pixel centre = index + 0.5, as colmap image_undistorter samples."""
+    import numpy as np
+
+    model_id, _, _, p = raw_cam
+    if model_id not in (2, 3):
+        raise ValueError(f"raw camera model {model_id} is not SIMPLE_RADIAL/RADIAL")
+    f, cx, cy, k1 = p[:4]
+    k2 = p[4] if model_id == 3 else 0.0
+    pid, w, h, q = pinhole_cam
+    fx, fy, px, py = (q[0], q[0], q[1], q[2]) if pid == 0 else q
+    u, v = np.meshgrid(np.arange(w) + 0.5, np.arange(h) + 0.5)
+    x, y = (u - px) / fx, (v - py) / fy
+    r2 = x * x + y * y
+    s = 1.0 + k1 * r2 + k2 * r2 * r2
+    return (f * x * s + cx - 0.5).astype(np.float32), (f * y * s + cy - 0.5).astype(np.float32)
+
+
+def resample_undistorted(train_dir: Path, undist_dir: Path, out_dir: Path, interp: str) -> int:
+    """Write every image of undist_dir again into out_dir, resampled from the raw photo of train_dir with
+    OpenCV interpolation `interp` (UNDISTORT_INTERPS). JPEG quality 100, no chroma subsampling, so the
+    writer adds as little loss as possible. Returns the image count."""
+    import cv2
+    import numpy as np
+    from PIL import Image
+
+    mx, my = undistort_maps(read_first_camera(train_dir / "sparse" / "0" / "cameras.bin"),
+                            read_first_camera(undist_dir / "sparse" / "0" / "cameras.bin"))
+    flag = getattr(cv2, UNDISTORT_INTERPS[interp])
+    names = sorted(list_image_names(undist_dir / "images"))
+    for name in names:
+        raw = np.asarray(Image.open(train_dir / "images" / name).convert("RGB"))
+        out = cv2.remap(raw, mx, my, flag, borderMode=cv2.BORDER_CONSTANT)
+        Image.fromarray(out).save(out_dir / name, format="JPEG", quality=100, subsampling=0)
+    return len(names)
+
+
 def prepare_train_dir(
     train_dir: Path | str,
     output_dir: Optional[Path | str] = None,
     colmap_exe: str = "colmap",
     force: bool = False,
     min_keep_ratio: float = 0.5,
+    interp: str = "colmap",
 ) -> Path:
     """Return a folder with PINHOLE sparse/0 + undistorted images/ for train.py.
 
     Cached: an existing output_dir with a pinhole cameras.bin is reused unless force.
     Raises if COLMAP registered fewer than min_keep_ratio of the train images
     (reconstruction likely failed; training on it would silently produce garbage).
+    interp != "colmap": the COLMAP folder's model with images re-resampled by resample_undistorted,
+    in <train_dir>/../train_undist_<interp> by default.
     """
+    if interp not in UNDISTORT_INTERPS:
+        raise ValueError(f"undistort interp {interp!r} not in {sorted(UNDISTORT_INTERPS)}")
     train_dir = Path(train_dir)
+    if interp != "colmap":
+        base = prepare_train_dir(train_dir, None, colmap_exe, force, min_keep_ratio)
+        out = Path(output_dir) if output_dir else train_dir.parent / f"train_undist_{interp}"
+        if not force and (out / "images").is_dir() and (out / "sparse" / "0" / "cameras.bin").is_file():
+            return out
+        tmp = out.with_name(out.name + ".tmp")  # renamed when complete: an interrupted run is never cached
+        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.copytree(base / "sparse", tmp / "sparse", ignore=shutil.ignore_patterns("depth_params.json"))
+        (tmp / "images").mkdir()
+        n = resample_undistorted(train_dir, base, tmp / "images", interp)
+        shutil.rmtree(out, ignore_errors=True)
+        tmp.rename(out)
+        print(f"  resampled ({interp}): {n} images -> {out}")
+        return out
+
     output_dir = Path(output_dir) if output_dir else train_dir.parent / "train_undist"
     cameras_bin = output_dir / "sparse" / "0" / "cameras.bin"
     if (
@@ -171,7 +234,8 @@ def prepare_train_dir(
 
 
 def demo() -> None:
-    """Self-check of the two text filters on a tiny synthetic model (no COLMAP binary)."""
+    """Self-check of the two text filters on a tiny synthetic model (no COLMAP binary) and of the
+    undistortion maps (k=0 identity, pincushion corners outside the raw frame, pixel-centre symmetry)."""
     import tempfile
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -200,4 +264,13 @@ def demo() -> None:
         cams = Path(tmp) / "cameras.bin"
         cams.write_bytes(struct.pack("<Qii", 1, 1, 2) + struct.pack("<QQ", 10, 10) + struct.pack("<4d", 900.0, 5.0, 5.0, 0.01))
         assert read_first_camera(cams) == (2, 10, 10, (900.0, 5.0, 5.0, 0.01)) and read_camera_model_id(cams) == 2
+
+    import numpy as np
+
+    raw = (2, 20, 10, (10.0, 10.0, 5.0, 0.0))  # SIMPLE_RADIAL f=10, pp (10, 5), k=0
+    pin = (1, 20, 10, (10.0, 10.0, 10.0, 5.0))  # PINHOLE, same intrinsics
+    mx, my = undistort_maps(raw, pin)
+    assert np.allclose(mx, np.arange(20)[None].repeat(10, 0)) and np.allclose(my, np.arange(10)[:, None].repeat(20, 1))  # k=0: identity
+    mx, my = undistort_maps((2, 20, 10, (10.0, 10.0, 5.0, 0.05)), pin)
+    assert mx[0, 0] < 0 < mx[4, 9] < 9.01 and abs(mx[0, 0] + mx[9, 19] - 19) < 1e-4  # pincushion; symmetric about 9.5
     print("preprocess_colmap.demo: OK")

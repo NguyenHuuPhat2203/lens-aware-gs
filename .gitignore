@@ -30,3 +30,16 @@ outputs_hf/
 *.ply
 submission.zip
 build_*.log
+
+# LaTeX build files (PDFs are kept)
+paper/*.aux
+paper/*.bbl
+paper/*.blg
+paper/*.log
+paper/*.out
+paper/*.nav
+paper/*.snm
+paper/*.toc
+paper/*.fdb_latexmk
+paper/*.fls
+paper/*.synctex.gz

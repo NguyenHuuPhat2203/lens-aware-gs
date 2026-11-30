@@ -13,3 +13,5 @@ plyfile>=1.0
 opencv-python>=4.8     # imported by upstream scene/cameras.py and utils/camera_utils.py
 huggingface_hub>=0.25
 transformers>=4.40      # vai_nvs.depth_prior (Depth Anything V2 via pipeline("depth-estimation"))
+pandas>=2.0            # scripts/aggregate.py, scripts/make_figures.py
+matplotlib>=3.7

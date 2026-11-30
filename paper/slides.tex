@@ -1,0 +1,242 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+\usetheme{default}
+\usecolortheme{seahorse}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}{\hfill\scriptsize\insertframenumber/\inserttotalframenumber\hspace{2mm}\vspace{1mm}}
+\setbeamerfont{frametitle}{series=\bfseries}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{booktabs}
+\usepackage{amsmath,amssymb}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\usepackage{adjustbox}
+
+\graphicspath{{figures/}}
+\newcommand{\pending}[1]{\textcolor{red}{[#1]}}
+\newcommand{\maybeinput}[2]{\IfFileExists{#1}{\adjustbox{max width=\linewidth}{\input{#1}}}{\pending{#2}}}
+\newcommand{\maybegraphic}[3]{\IfFileExists{figures/#2}{\includegraphics[width=#1]{#2}}{\fbox{\parbox[c][3cm][c]{#1}{\centering\pending{#3}}}}}
+\newcommand{\bignum}[1]{{\Huge\bfseries #1}}
+\input{tables/dataset_macros.tex}
+
+\title{Train in the Camera You Test In}
+\subtitle{Lens-aware 3D Gaussian Splatting for drone novel view synthesis}
+\author{Nguyen Huu Phat \pending{team}}
+\institute{CO3133 Deep Learning and Applications --- HCMUT}
+\date{December 2026}
+
+\begin{document}
+
+%-------------------------------------------------------------------------------
+\begin{frame}
+\titlepage
+\end{frame}
+
+%-------------------------------------------------------------------------------
+\begin{frame}{Task: novel view synthesis from drone photos}
+\centering
+\maybegraphic{0.92\linewidth}{samples.pdf}{samples}\\[2mm]
+\textbf{In:} $\sim$240 posed photos of a scene \quad$\rightarrow$\quad \textbf{Out:} photo at an unseen pose
+\end{frame}
+
+%-------------------------------------------------------------------------------
+\begin{frame}{Dataset: VAR 2026 NVS, phase 1}
+\begin{columns}[c]
+\column{0.3\linewidth}
+\centering
+\bignum{\NumScenes} scenes\\[3mm]
+\bignum{\NumTrain} train photos\\[3mm]
+\bignum{\NumTestPoses} test poses\\[1mm]
+{\small (\NumTestGT{} with ground truth)}\\[3mm]
+{\small $1320\times989$, COLMAP model}
+\column{0.68\linewidth}
+\tiny
+\maybeinput{tables/dataset.tex}{dataset table}
+\end{columns}
+\end{frame}
+
+%-------------------------------------------------------------------------------
+\begin{frame}{Dataset: test frames sit between train frames}
+\centering
+\maybegraphic{0.6\linewidth}{trajectory.pdf}{trajectory}\hfill
+\maybegraphic{0.36\linewidth}{frame_gap.pdf}{gap}\\[2mm]
+\GapOneShare\% of test frames have a train neighbour 1 frame away $\Rightarrow$ validate on \emph{isolated} frames
+\end{frame}
+
+%-------------------------------------------------------------------------------
+\begin{frame}{Dataset: two lens families}
+\centering
+\maybegraphic{0.85\linewidth}{distortion.pdf}{distortion}\\[3mm]
+mild pincushion: \MaxDistMild{} px \qquad strong barrel (HNI): \MaxDistStrong{} px
+\end{frame}
+
+%-------------------------------------------------------------------------------
+\begin{frame}{Dataset: the strong lens does not cover the corners}
+\centering
+\maybegraphic{0.95\linewidth}{vignette.pdf}{vignette}\\[3mm]
+black corners in \emph{every} photo of \VignetteScenes
+\end{frame}
+
+%-------------------------------------------------------------------------------
+\begin{frame}{Problem: undistortion blurs the training images}
+\centering
+\maybegraphic{0.95\linewidth}{resampling.pdf}{resampling}\\[3mm]
+bilinear keeps \textbf{\HFBilinear\%} of the power above 0.25 cycles/px \quad (Lanczos: \HFLanczos\%)
+\end{frame}
+
+%-------------------------------------------------------------------------------
+\begin{frame}{Question}
+\centering
+\Large Is it better to train 3DGS on the \textbf{original} photos,\\
+through a differentiable model of the \textbf{real camera}?\\[8mm]
+\normalsize
+\begin{tabular}{ll}
+H1 & lower LPIPS than COLMAP undistortion (same iterations, same \#Gaussians)\\
+H2 & \dots\ also than Lanczos undistortion \quad(not just blur)\\
+H3 & \dots\ also than raw-as-pinhole \quad(geometry matters)\\
+H4 & gain concentrates at the image border\\
+H5 & vignette, canvas pad, bicubic warp each help
+\end{tabular}
+\end{frame}
+
+%-------------------------------------------------------------------------------
+\begin{frame}{Background: 3D Gaussian Splatting}
+\begin{align*}
+\Sigma_i &= R_iS_iS_i^\top R_i^\top && \text{anisotropic 3D Gaussian}\\[1mm]
+\Sigma'_i &= J\,W\,\Sigma_i\,W^\top J^\top && \text{splat to the image ($J$: \textbf{pinhole} Jacobian)}\\[1mm]
+C(\mathbf p) &= \sum_i \mathbf c_i\,\alpha_i \prod_{j<i}(1-\alpha_j) && \text{alpha compositing}\\[1mm]
+\mathcal L &= 0.8\,\lVert \hat I-I\rVert_1 + 0.2\,\bigl(1-\mathrm{SSIM}(\hat I,I)\bigr) && \text{photometric loss}
+\end{align*}
+\centering
+\vspace{3mm}
+the rasterizer only knows pinhole cameras
+\end{frame}
+
+%-------------------------------------------------------------------------------
+\begin{frame}{Method: train in the camera you test in}
+\centering
+\resizebox{\linewidth}{!}{\input{pipeline.tex}}
+\end{frame}
+
+%-------------------------------------------------------------------------------
+\begin{frame}{Lens operator}
+\begin{align*}
+\mathbf p &= f\,\mathbf x_u\bigl(1+k_1r_u^2+k_2r_u^4\bigr)+\mathbf c && \text{COLMAP radial model}\\[1mm]
+\mathbf x_u^{(t+1)} &= \frac{\mathbf x_d}{1+k_1\lVert\mathbf x_u^{(t)}\rVert^2+k_2\lVert\mathbf x_u^{(t)}\rVert^4} && \text{inverse, fixed point (rate $<0.3$)}\\[1mm]
+V(\mathbf p) &= \sigma\!\Bigl(\tfrac{\rho-\lVert\mathbf p-\mathbf o\rVert}{s}\Bigr) && \text{image-circle vignette}\\[1mm]
+\hat I &= V\odot\mathcal W_k\bigl(R(\mathcal G;\text{padded canvas})\bigr) && \text{bicubic, precomputed grid}
+\end{align*}
+\centering
+\vspace{2mm}
+$\displaystyle \frac{\partial\mathcal L}{\partial C}=\mathcal W_k^\top\Bigl(V\odot\frac{\partial\mathcal L}{\partial\hat I}\Bigr)$
+\quad --- \quad unmodified CUDA rasterizer
+\end{frame}
+
+%-------------------------------------------------------------------------------
+\begin{frame}{Why a padded canvas}
+\begin{columns}[c]
+\column{0.55\linewidth}
+\centering
+\maybegraphic{\linewidth}{lens_canvas.pdf}{canvas}
+\column{0.42\linewidth}
+barrel lens sees \emph{beyond} the pinhole frame\\[4mm]
+render $+\PadX\times\PadY$ px per side\\[4mm]
+$\approx$ +29\% pixels on HNI,\\ +2 px on mild lenses
+\end{columns}
+\end{frame}
+
+%-------------------------------------------------------------------------------
+\begin{frame}{Protocol (fixed before the final runs)}
+\centering
+\small
+\begin{tabular}{lll}
+\toprule
+Role & Scenes & Scored on \\
+\midrule
+dev & HCM0181, HCM0193 & development only \\
+\textbf{test} & HCM0204, hcm0031, hcm0034 & 170 test photos, once \\
+strong lens & HNI0131, HNI0265 & 24 isolated held-out frames \\
+\bottomrule
+\end{tabular}\\[5mm]
+7k iterations \;$\cdot$\; $\le$2.5M Gaussians \;$\cdot$\; seeds 0/1/2 \;$\cdot$\; one T4\\[3mm]
+test poses + unreleased frames removed from the COLMAP model before training
+\end{frame}
+
+%-------------------------------------------------------------------------------
+\begin{frame}{Baselines and ablations}
+\centering
+\small
+\begin{tabular}{lll}
+\toprule
+& Training images & Camera \\
+\midrule
+B0 & COLMAP undistort (bilinear) & pinhole \\
+B1 & OpenCV bilinear & pinhole \\
+B2 & OpenCV Lanczos-4 & pinhole \\
+B3 & raw photo & pinhole ($k=0$) \\
+\textbf{Ours} & raw photo & \textbf{lens operator} \\
+A1 / A2 / A3 & raw photo & no vignette / no pad / bilinear warp \\
+\bottomrule
+\end{tabular}\\[4mm]
+all scored through the full camera against the original photo
+\end{frame}
+
+%-------------------------------------------------------------------------------
+\begin{frame}{Metrics}
+\begin{align*}
+\text{PSNR} &= -10\log_{10}\tfrac{1}{N}\lVert \hat I-I\rVert_2^2 \\[1mm]
+\text{SSIM} &= \tfrac{(2\mu_x\mu_y+c_1)(2\sigma_{xy}+c_2)}{(\mu_x^2+\mu_y^2+c_1)(\sigma_x^2+\sigma_y^2+c_2)}\\[1mm]
+\text{LPIPS} &= \textstyle\sum_l \tfrac{1}{H_lW_l}\sum_{h,w}\bigl\lVert w_l\odot(\hat y^l_{hw}-y^l_{hw})\bigr\rVert_2^2 \qquad\textbf{primary}
+\end{align*}
+\centering
++ per radial band b0 (centre) \dots\ b3 (corners) \;$\cdot$\; paired win rate, bootstrap CI
+\end{frame}
+
+%-------------------------------------------------------------------------------
+\begin{frame}{Results}
+\centering
+\tiny
+\maybeinput{tables/main_test.tex}{pending: test scenes}\\[3mm]
+\maybeinput{tables/paired_test.tex}{pending: paired vs B0}\\[3mm]
+\maybeinput{tables/main_distorted.tex}{pending: strong-lens scenes}
+\end{frame}
+
+%-------------------------------------------------------------------------------
+\begin{frame}{Where the gain is}
+\centering
+\maybegraphic{0.7\linewidth}{radial_test.pdf}{pending: radial bands}\\[2mm]
+\maybegraphic{0.95\linewidth}{qualitative_HCM0204.pdf}{pending: qualitative (rule-picked)}
+\end{frame}
+
+%-------------------------------------------------------------------------------
+\begin{frame}{Development runs (before the protocol)}
+\centering
+\tiny
+\maybeinput{tables/dev_runs.tex}{dev runs}\\[3mm]
+\normalsize
+raw domain, HCM0181, 7k: LPIPS 0.2465 $\rightarrow$ 0.1821 \quad(but 3.5M vs 4.9M Gaussians)\\
+depth prior, exposure, perceptual loss: no gain $\Rightarrow$ dropped
+\end{frame}
+
+%-------------------------------------------------------------------------------
+\begin{frame}{Limitations and takeaway}
+\begin{columns}[t]
+\column{0.5\linewidth}
+\textbf{Limits}
+\begin{itemize}\small
+\item no test photos for the strong lens
+\item poses/intrinsics from a BA that saw test photos
+\item $k$, vignette fixed (not learned)
+\item 7k iterations; images within a scene correlated
+\item no fisheye (single pinhole canvas)
+\end{itemize}
+\column{0.5\linewidth}
+\textbf{Takeaway}\\[2mm]
+\pending{one-line result per hypothesis}\\[6mm]
+\small code + protocol + per-image results:\\
+\texttt{github.com/NguyenHuuPhat2203/lens-aware-gs}
+\end{columns}
+\end{frame}
+
+\end{document}

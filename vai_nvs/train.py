@@ -15,12 +15,17 @@ Upstream train.py minus viewer/tensorboard, plus one knob per ablation
                                               padded pinhole render + distortion warp + vignette = the test-time
                                               operator) instead of COLMAP's bilinear-undistorted copies, whose
                                               resampling alone costs LPIPS 0.049 / 33% of the high frequencies (HCM0181)
+  lens_vignette, lens_pad, lens_interp,       ablations of that operator (need lens_distortion): V = 1, no canvas
+  lens_ignore_k                               margin, grid_sample mode, k = 0 (raw photos treated as pinhole)
+  undistort_interp                            pinhole baseline images: colmap image_undistorter (bilinear) or the
+                                              same model re-resampled with OpenCV bilinear / lanczos
   holdout_blocks, holdout_block_len           contiguous blocks of train views kept out of training and
                                               scored like the test set (raw photo vs lens render) at the end
-                                              -> model/train_summary.json (no test GT needed)
+                                              -> model/train_summary.json + holdout_per_image.csv (no test GT needed)
 
 Outputs in model_path: train_config.json, cameras.json, input.ply (Scene), point_cloud/iteration_N/,
-exposure.json (Scene.save), holdout.txt, train_summary.json (written last: it exists iff the run finished).
+exposure.json (Scene.save), holdout.txt, holdout_per_image.csv, train_summary.json (written last: it exists
+iff the run finished; holds the software/hardware environment under "env").
 With --checkpoint_every N also checkpoint.pth every N iterations (params, Adam state, densification stats,
 exposure); a run started on a model_path holding one continues from it and deletes it when done.
 """
@@ -43,6 +48,7 @@ import torch
 from PIL import Image
 
 from vai_nvs.cameras import Lens
+from vai_nvs.metrics import write_csv
 
 _LOG_EVERY = 500
 CHECKPOINT_NAME = "checkpoint.pth"
@@ -70,6 +76,11 @@ class TrainConfig:
     depth_l1_weight_final: float = 0.01
     train_test_exp: bool = False
     lens_distortion: bool = False
+    lens_vignette: bool = True
+    lens_pad: bool = True
+    lens_interp: str = "bicubic"
+    lens_ignore_k: bool = False
+    undistort_interp: str = "colmap"  # preprocess_colmap.UNDISTORT_INTERPS
     holdout_blocks: int = 0
     holdout_block_len: int = 6
     seed: int = 0
@@ -110,6 +121,41 @@ def add_gs_repo_to_path(gs_repo: Path | str) -> None:
     gs_repo = str(Path(gs_repo).resolve())
     if gs_repo not in sys.path:
         sys.path.insert(0, gs_repo)
+
+
+def environment(gs_repo: Path | str) -> Dict[str, str]:
+    """Software / hardware of this run (train_summary.json "env")."""
+    import platform
+    import subprocess
+
+    try:
+        commit = subprocess.run(["git", "-C", str(gs_repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        commit = "unknown"
+    return {
+        "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
+        "torch": torch.__version__,
+        "cuda": str(torch.version.cuda),
+        "python": platform.python_version(),
+        "gaussian_splatting_commit": commit,
+    }
+
+
+def make_lens(raw_dir: Path | str, cfg: TrainConfig, device: str = "cuda") -> Lens:
+    """The camera operator a run trains, validates and renders with."""
+    return Lens.from_scene(raw_dir, device, vignette=cfg.lens_vignette, pad=cfg.lens_pad, interp=cfg.lens_interp,
+                           ignore_k=cfg.lens_ignore_k)
+
+
+def check_config(cfg: TrainConfig) -> None:
+    """Refuse combinations that would silently mean something else than their name."""
+    lens_ablation = (cfg.lens_vignette, cfg.lens_pad, cfg.lens_interp, cfg.lens_ignore_k) != (True, True, "bicubic", False)
+    if lens_ablation and not cfg.lens_distortion:
+        raise SystemExit("lens_* ablations need lens_distortion (a pinhole baseline is always scored through the full camera)")
+    if cfg.lens_distortion and cfg.undistort_interp != "colmap":
+        raise SystemExit("undistort_interp only changes the undistorted images, which lens_distortion does not train on")
+    if cfg.lens_distortion and cfg.depths:
+        raise SystemExit("lens_distortion + depths: the depth maps live in the undistorted frame")
 
 
 def split_holdout(names: Sequence[str], blocks: int, block_len: int) -> Tuple[List[str], List[str]]:
@@ -199,11 +245,11 @@ def load_raw_views(lens: Lens, raw_dir: Path, cams) -> Dict[str, Tuple[object, t
     return views
 
 
-def evaluate_views(render_fn, gaussians, pipe, background, lens: Lens, views, exposure_of: Optional[Dict[str, torch.Tensor]]) -> Dict:
-    """Mean competition metrics over views = load_raw_views(...), scored exactly like the test set:
+def evaluate_views(render_fn, gaussians, pipe, background, lens: Lens, views, exposure_of: Optional[Dict[str, torch.Tensor]]) -> Tuple[Dict, List[Dict]]:
+    """(mean metrics, per-image rows) over views = load_raw_views(...), scored exactly like the test set:
     lens render against the raw photo. exposure_of maps an image_name to the exposure to apply
     (nearest train view), None = no exposure."""
-    from vai_nvs.metrics import competition_score
+    from vai_nvs.metrics import image_row, mean_row
 
     rows = []
     with torch.no_grad():
@@ -211,13 +257,13 @@ def evaluate_views(render_fn, gaussians, pipe, background, lens: Lens, views, ex
             image = render_fn(cam, gaussians, pipe, background)["render"]
             if exposure_of is not None:
                 image = apply_exposure(image, exposure_of[name])
-            rows.append(competition_score(lens.image(image).clamp(0, 1), raw.cuda().float() / 255.0))
-    keys = ("psnr", "ssim", "lpips", "score")
-    out: Dict = {k: float(np.mean([getattr(r, k) for r in rows])) for k in keys}
+            rows.append(image_row(name, lens.image(image).clamp(0, 1), raw.cuda().float() / 255.0))
+    mean = mean_row(rows)
+    out: Dict = {k: mean[k] for k in ("psnr", "ssim", "lpips", "score")}
     out["n"] = len(rows)
     # summaries without this key scored COLMAP-undistorted images; '+vignette' = the camera images black corners
     out["domain"] = "raw" if lens.vignette is None else "raw+vignette"
-    return out
+    return out, rows
 
 
 def _save_checkpoint(path: Path, gaussians, iteration: int, cfg: TrainConfig, train_time_s: float, peak_vram_gb: float) -> None:
@@ -246,7 +292,8 @@ def _restore_checkpoint(path: Path, gaussians, opt, cfg: TrainConfig) -> Tuple[i
     numpy_scalars = [np._core.multiarray.scalar, np.dtype, np.dtypes.Float32DType, np.dtypes.Float64DType]
     with torch.serialization.safe_globals(numpy_scalars):
         ckpt = torch.load(path, weights_only=True)  # tensors return to their saved device (Adam 'step' stays on CPU)
-    saved, now = ckpt["config"], asdict(cfg)
+    # fields added after the checkpoint was written take their defaults (= behaviour before they existed)
+    saved, now = {**asdict(TrainConfig()), **ckpt["config"]}, asdict(cfg)
     if saved != now:
         diff = {k: (saved.get(k), now.get(k)) for k in saved.keys() | now.keys() if saved.get(k) != now.get(k)}
         raise SystemExit(f"{path} is from a run with another TrainConfig (checkpoint, now): {diff}; "
@@ -280,8 +327,7 @@ def train(gs_repo: Path | str, source_dir: Path | str, raw_dir: Path | str, mode
         sparse_adam_available = False
     if cfg.optimizer_type == "sparse_adam" and not sparse_adam_available:
         raise SystemExit("optimizer_type=sparse_adam needs the accelerated rasterizer (3dgs_accel)")
-    if cfg.lens_distortion and cfg.depths:
-        raise SystemExit("lens_distortion + depths: the depth maps live in the undistorted frame")
+    check_config(cfg)
 
     random.seed(cfg.seed)
     np.random.seed(cfg.seed)
@@ -310,7 +356,7 @@ def train(gs_repo: Path | str, source_dir: Path | str, raw_dir: Path | str, mode
     holdout_cams = [by_name[n] for n in holdout_names]
     (model_path / "holdout.txt").write_text("\n".join(holdout_names), encoding="utf-8")
     print(f"train views: {len(train_cams)}  held-out: {len(holdout_cams)}")
-    lens = Lens.from_scene(raw_dir)
+    lens = make_lens(raw_dir, cfg)
     print(f"camera: canvas pad {lens.pad_x}x{lens.pad_y} px, vignette {'on' if lens.vignette is not None else 'off'}")
     raw_views = load_raw_views(lens, raw_dir, holdout_cams + (train_cams if cfg.lens_distortion else []))
 
@@ -399,6 +445,7 @@ def train(gs_repo: Path | str, source_dir: Path | str, raw_dir: Path | str, mode
         "peak_vram_gb": round(max(prior_peak, torch.cuda.max_memory_allocated() / 1e9), 2),
         "train_views": len(train_cams),
         "holdout_views": len(holdout_cams),
+        "env": environment(gs_repo),
     }
     if first_iter > 1:
         summary["resumed_from"] = first_iter - 1  # this session continued a checkpoint (traceability)
@@ -410,7 +457,8 @@ def train(gs_repo: Path | str, source_dir: Path | str, raw_dir: Path | str, mode
                 h.image_name: gaussians.get_exposure_from_name(train_cams[nearest_index(centers, h.camera_center.cpu().numpy())].image_name)
                 for h in holdout_cams
             }
-        summary["holdout"] = evaluate_views(render, gaussians, pipe, background, lens, {n: raw_views[n] for n in holdout_names}, exposure_of)
+        summary["holdout"], rows = evaluate_views(render, gaussians, pipe, background, lens, {n: raw_views[n] for n in holdout_names}, exposure_of)
+        write_csv(model_path / "holdout_per_image.csv", rows)
         print("held-out:", summary["holdout"])
     (model_path / "train_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     ckpt_path.unlink(missing_ok=True)  # superseded by point_cloud/iteration_N
@@ -502,6 +550,11 @@ def demo() -> None:
         path = Path(tmp) / CHECKPOINT_NAME
         _save_checkpoint(path, trained, 300, cfg, 12.5, 3.4)
         assert [p.name for p in Path(tmp).iterdir()] == [CHECKPOINT_NAME]  # temp file renamed into place
+        old = torch.load(path, weights_only=False)  # a checkpoint written before a TrainConfig field existed ...
+        del old["config"]["undistort_interp"]
+        torch.save(old, Path(tmp) / "old.pth")
+        assert _restore_checkpoint(Path(tmp) / "old.pth", Model(), None, cfg)[0] == 301  # ... resumes (field = default)
+        (Path(tmp) / "old.pth").unlink()
         resumed = Model()
         assert _restore_checkpoint(path, resumed, None, cfg) == (301, 12.5, 3.4)
         assert resumed.exposure_optimizer.param_groups[0]["params"][0] is resumed._exposure
@@ -513,6 +566,13 @@ def demo() -> None:
             raise AssertionError("checkpoint of another TrainConfig was accepted")
         except SystemExit as e:
             assert "{'seed': (0, 1)}" in str(e), e
+    for bad in (TrainConfig(lens_vignette=False), TrainConfig(lens_distortion=True, undistort_interp="lanczos")):
+        try:
+            check_config(bad)
+            raise AssertionError(f"accepted {bad}")
+        except SystemExit:
+            pass
+    check_config(TrainConfig(lens_distortion=True, lens_ignore_k=True))
     print("train.demo: OK")
 
 
