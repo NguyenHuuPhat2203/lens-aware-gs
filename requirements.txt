@@ -1,0 +1,14 @@
+# VAR 2026 NVS pipeline dependencies (install in Colab / local venv)
+# gaussian-splatting submodules (diff-gaussian-rasterization, simple-knn) installed separately;
+# plyfile is needed by its GaussianModel.load_ply which vai_nvs.render calls.
+
+torch>=2.0.0
+torchvision>=0.15.0
+numpy>=1.24.0
+Pillow>=9.5.0
+tqdm>=4.65.0
+lpips>=0.1.4
+scikit-image>=0.21.0
+plyfile>=1.0
+huggingface_hub>=0.25
+transformers>=4.40      # vai_nvs.depth_prior (Depth Anything V2 via pipeline("depth-estimation"))

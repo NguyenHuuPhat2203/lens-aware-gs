@@ -1,0 +1,193 @@
+# VAR 2026 - Novel View Synthesis / Digital Twin
+# Paper references with links
+# Generated for 3DGS + COLMAP pipeline
+
+================================================================================
+TIER 1 — CORE (Bắt buộc)
+================================================================================
+
+[1] 3D Gaussian Splatting for Real-Time Radiance Field Rendering
+    Kerbl, Kopanas, Leimkühler, Drettakis
+    SIGGRAPH 2023
+    https://arxiv.org/abs/2308.04079
+    https://repo-sam.inria.fr/fungraph/3d-gaussian-splatting/
+    Code: https://github.com/graphdeco-inria/gaussian-splatting
+
+[2] Surface Splatting
+    Zwicker, Pfister, van Baar, Gross
+    SIGGRAPH 2001
+    https://www.cs.umd.edu/~zwicker/publications/SurfaceSplatting-SG01.pdf
+
+[3] Structure-from-Motion Revisited (COLMAP SfM)
+    Schönberger, Frahm
+    CVPR 2016
+    https://arxiv.org/abs/1603.08132
+    https://demuc.de/projects/sfm/
+
+[4] Pixelwise View Selection for Unstructured Multi-View Stereo (COLMAP MVS)
+    Schönberger, Zheng, Pollefeys, Frahm
+    CVPR 2016
+    https://arxiv.org/abs/1603.08103
+
+[5] COLMAP Documentation
+    https://colmap.github.io/
+    https://colmap.github.io/format.html
+
+[6] NeRF: Representing Scenes as Neural Radiance Fields for View Synthesis
+    Mildenhall, Srinivasan, Tancik, Barron, Ramamoorthi, Ng
+    ECCV 2020
+    https://arxiv.org/abs/2003.08934
+    https://www.matthewtancik.com/nerf
+
+[7] Mip-NeRF: A Multiscale Representation for Anti-Aliasing Neural Radiance Fields
+    Barron, Mildenhall, Tancik, Srinivasan, Ng
+    ICCV 2021
+    https://arxiv.org/abs/2103.13415
+
+[8] Instant Neural Graphics Primitives with a Multiresolution Hash Encoding (Instant-NGP)
+    Müller, Evans, Schied, Keller
+    SIGGRAPH 2022
+    https://arxiv.org/abs/2201.05989
+
+================================================================================
+TIER 2 — CẢI THIỆN CHẤT LƯỢNG & METRICS
+================================================================================
+
+[9] Mip-Splatting: Alias-free 3D Gaussian Splatting
+    Yu, Chen, Li, Li, Loy, Liu
+    CVPR 2024
+    https://arxiv.org/abs/2311.16493
+    Code: https://github.com/autonomousvision/mip-splatting
+
+[10] 2D Gaussian Splatting for Geometrically Accurate Radiance Fields
+     Huang, He, Sun, Wang, Bao, Zhang, Xu
+     SIGGRAPH 2024
+     https://arxiv.org/abs/2403.17888
+     Code: https://github.com/hbb1/2d-gaussian-splatting
+
+[11] Scaffold-GS: Structured 3D Gaussians for View-Adaptive Rendering
+     Lu, Zhang, Chen, Guo, Pan, Liu, Ma
+     CVPR 2024
+     https://arxiv.org/abs/2312.00109
+     Code: https://github.com/city-super/Scaffold-GS
+
+[12] Compact 3D Gaussian Representation for Radiance Field (LightGaussian)
+     Fan, Wang, Wen, Zhu, Xu, Wang
+     SIGGRAPH Asia 2024
+     https://arxiv.org/abs/2311.17264
+
+[13] NeRF-W: Neural Radiance Fields for Unconstrained Photo Collections
+     Martin-Brualla, Radwan, Sajjadi, Barron, Dosovitskiy, Duckworth
+     ICCV 2021
+     https://arxiv.org/abs/2102.07064
+
+[14] The Unreasonable Effectiveness of Deep Features as a Perceptual Metric (LPIPS)
+     Zhang, Isola, Efros, Shechtman, Wang
+     CVPR 2018
+     https://arxiv.org/abs/1801.03924
+     Code: https://github.com/richzhang/PerceptualSimilarity
+
+[15] Image Quality Assessment: From Error Visibility to Structural Similarity (SSIM)
+     Wang, Bovik, Sheikh, Simoncelli
+     IEEE Transactions on Image Processing, 2004
+     https://doi.org/10.1109/TIP.2003.819861
+     https://ece.uwaterloo.ca/~z70wang/publications/ssim.pdf
+
+================================================================================
+TIER 3 — NOVEL VIEW SYNTHESIS & OUTDOOR / AERIAL
+================================================================================
+
+[16] pixelNeRF: Neural Radiance Fields from One or Few Images
+     Yu, Yeung, Tancik, Williams
+     NeurIPS 2021
+     https://arxiv.org/abs/2102.05300
+
+[17] pixelSplat: 3D Gaussian Splats from Image Pairs for Scalable Generalizable 3D Reconstruction
+     Charatan, Owens, Snavely
+     CVPR 2024
+     https://arxiv.org/abs/2312.12337
+
+[18] MVSplat: Efficient 3D Gaussian Splatting from Sparse Multi-View Images
+     Chen, Xu, Geiger, Yu
+     ECCV 2024
+     https://arxiv.org/abs/2403.14627
+
+[19] Mega-NeRF: Scalable Construction of Large-Scale NeRFs for Virtual Fly-Throughs
+     Turki, Ramanan, Satyanarayanan
+     CVPR 2022
+     https://arxiv.org/abs/2112.10703
+
+[20] Block-NeRF: Scalable Large Scene Neural View Synthesis
+     Tancik, Weber, Ng, Liu
+     CVPR 2022
+     https://arxiv.org/abs/2202.05263
+
+[21] Advances in Neural Rendering (Computer Graphics Forum State of the Art)
+     Tewari, Fried, Mildenhall, et al.
+     2022
+     https://arxiv.org/abs/2111.05897
+
+================================================================================
+TIER 4 — BỔ SUNG HỮU ÍCH
+================================================================================
+
+[22] 3D Gaussian Splatting as Markov Chain Monte Carlo (MCMC splatting)
+     Kheradmand, Kopanas, Leimkühler, Drettakis
+     2024
+     https://arxiv.org/abs/2404.09591
+
+[23] Gaussian Opacity Fields: Efficient Adaptive Surface Reconstruction
+     Yu, Chen, Li, Loy, Liu
+     2024
+     https://arxiv.org/abs/2404.10772
+
+[24] AbsGS: Recovering Fine Details for 3D Gaussian Splatting
+     Lu et al.
+     2024
+     https://arxiv.org/abs/2404.10406
+
+[25] Taming 3DGS: High-Quality Radiance Fields with Limited Resources
+     Mallick, Goel, Kerbl, Sattler, Liao, Kolb
+     SIGGRAPH Asia 2024
+     https://arxiv.org/abs/2406.04251
+
+[26] nerfstudio: A Modular Framework for Neural Radiance Field Development
+     Tancik, Weber, et al.
+     2023
+     https://arxiv.org/abs/2304.04629
+     Code: https://github.com/nerfstudio-project/nerfstudio
+
+[27] Plenoxels: Radiance Fields without Neural Networks
+     Fridovich-Keil, Yu, Tancik, Chen, Recht, Kanazawa
+     CVPR 2022
+     https://arxiv.org/abs/2112.05131
+
+[28] 3D Gaussian Splatting for Real-Time Radiance Field Rendering (D-SSIM loss)
+     — Xem Section 5 trong paper [1]; loss L1 + D-SSIM liên quan metric SSIM của BTC
+
+================================================================================
+TOOLS & EVALUATION
+================================================================================
+
+[29] LPIPS Python package
+     https://github.com/richzhang/PerceptualSimilarity
+
+[30] PyTorch SSIM / MS-SSIM implementations
+     https://github.com/Po-Hsun-Su/pytorch-ssim
+
+[31] COLMAP GitHub
+     https://github.com/colmap/colmap
+
+[32] gsplat (efficient Gaussian rasterization library)
+     https://arxiv.org/abs/2311.18010
+     https://github.com/nerfstudio-project/gsplat
+
+================================================================================
+COMPETITION METRICS (BTC)
+================================================================================
+
+Score = 0.4 × (1 - LPIPS) + 0.3 × SSIM + 0.3 × PSNR_norm
+
+LPIPS paper  → [14]
+SSIM paper   → [15]
+PSNR         → Standard metric; normalization per competition rules

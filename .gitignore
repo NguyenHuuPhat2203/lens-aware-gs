@@ -1,0 +1,32 @@
+# secrets
+.env
+
+# python / tooling
+__pycache__/
+*.py[cod]
+.venv/
+.ipynb_checkpoints/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# upstream 3DGS: cloned + patched by the notebook (pin its commit in README instead of vendoring)
+gaussian-splatting/
+
+# data (competition license: distribute via HF / instructions only)
+VAI_NVS_DATA.zip
+phase1/
+train_undist/
+.colmap_work/
+depths/
+
+# run artefacts: models, checkpoints, renders, submissions, HF cache
+outputs/
+outputs_hf/
+.cache/
+*.pth
+*.pth.tmp
+*.ply
+submission.zip
+build_*.log
