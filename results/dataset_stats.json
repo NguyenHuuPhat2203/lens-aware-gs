@@ -1,31 +1,19 @@
 {
-  "scenes": 13,
-  "train_images": 2892,
-  "test_poses": 724,
-  "test_gt_images": 290,
-  "test_frames_gap1_share": 0.8314917127071824,
-  "unreleased_poses": 794,
-  "vignette_scenes": [
-    "HNI0131",
-    "HNI0265"
-  ],
+  "scenes": 6,
+  "train_images": 1729,
+  "test_poses": 249,
+  "test_gt_images": 249,
+  "test_frames_gap1_share": 1.0,
   "max_distortion_px": {
-    "HCM0204": 6.5380320877049005,
-    "HNI0131": 74.98423338
+    "6e11e7f4fea3": 2.133006234745693,
+    "ec1e44d4dc0f": 18.110762719357062
   },
-  "vignette_HNI0131": {
-    "ox_minus_cx": 4.382293445874552,
-    "oy_minus_cy": -15.675347521874187,
-    "radius_px": 793.029012654612,
-    "softness_px": 7.686793088399039,
-    "photos": 240
-  },
-  "canvas_pad_HNI0131": {
-    "pad_x": 90,
-    "pad_y": 68
+  "canvas_pad_strong": {
+    "pad_x": 19,
+    "pad_y": 12
   },
   "high_freq_power_retained": {
-    "bilinear": 0.831548812775332,
-    "lanczos": 0.9894217902250052
+    "bilinear": 0.8911333729679762,
+    "lanczos": 0.994871336298535
   }
 }

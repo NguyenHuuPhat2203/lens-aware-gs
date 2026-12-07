@@ -1,13 +1,14 @@
-# Lens-Aware Gaussian Splatting for Drone Novel View Synthesis
+# Lens-Aware Gaussian Splatting for Real-World Novel View Synthesis
 
-Course project for **CO3133 – Deep Learning and Applications**, built on the VAR 2026 Novel View Synthesis
-(NVS) competition data.
+Course project for **CO3133 – Deep Learning and Applications**, evaluated on 6 stratified scenes of the public
+**DL3DV-Benchmark** (`DL3DV/DL3DV-Benchmark`) with `OPENCV` radial/tangential camera distortion.
 
 **Task.**
-- **Input:** about 200–240 drone photos of one urban scene, plus their COLMAP reconstruction (poses,
-  intrinsics, sparse points).
-- **Output:** photos rendered at unseen camera poses (`test_poses.csv`).
-- **Evaluation:** rendered photos are compared against the real held-out photos with PSNR, SSIM and LPIPS.
+- **Input:** ~280 raw (still distorted) real-world photos of a scene at `960×540`, plus their COLMAP `OPENCV`
+  reconstruction (poses, intrinsics, sparse points).
+- **Output:** photos rendered at unseen test camera poses (`test_poses.csv`, standard 1/8 split).
+- **Evaluation:** rendered photos are compared against the raw held-out test photos with LPIPS (primary), PSNR
+  and SSIM.
 
 **Idea.** The standard 3D Gaussian Splatting (3DGS) recipe first undistorts every photo with COLMAP. This
 resamples each image bilinearly, then trains a pinhole model on the resampled copies. Test photos are scored
@@ -19,8 +20,8 @@ $$\hat I = V \odot \mathcal{W}_{k}\big(R_{\text{pinhole}}(\mathcal{G};\ \text{pa
 | Symbol | Meaning |
 |---|---|
 | $R_{\text{pinhole}}$ | Unmodified 3DGS rasterizer, rendering onto a canvas padded so that barrel distortion never samples outside it |
-| $\mathcal{W}_{k}$ | COLMAP radial distortion $x_d = x_u(1 + k_1 r^2 + k_2 r^4)$, applied as a precomputed bicubic `grid_sample` |
-| $V$ | Mechanical vignetting (soft image-circle cut-off), fitted once per scene from photo statistics |
+| $\mathcal{W}_{k}$ | COLMAP `OPENCV` / `SIMPLE_RADIAL` / `RADIAL` distortion, applied as a precomputed bicubic `grid_sample` |
+| $V$ | Optional mechanical vignetting (auto-enabled only when dark corners appear in every photo; inactive on DL3DV) |
 
 Training, held-out evaluation and test rendering all use the same operator, so the model is optimised and
 scored in the same image domain. The operator is pure PyTorch, so no CUDA code changes.
@@ -44,8 +45,10 @@ vai_nvs/                 our code (importable package)
   test_poses.py          CSV schema
   scenes.py              scene discovery; scene roles of the protocol
   selfcheck.py           CPU-only self-checks of every module
-notebooks/VAR_NVS_Train.ipynb   Colab driver: presets, training, scoring
-scripts/hf_sync.py       sync code / data / outputs with a private Hugging Face dataset repo
+notebooks/DL3DV_Kaggle_Train.ipynb  Kaggle GPU T4 x2 driver: parallel 2-GPU runner, HF auto-resume
+notebooks/VAR_NVS_Train.ipynb         Legacy Colab driver
+scripts/prepare_dl3dv.py              download + scale + 1/8-split the 6 DL3DV-Benchmark scenes from HF
+scripts/hf_sync.py                    sync code / outputs with a private Hugging Face dataset repo
 scripts/aggregate.py     all runs -> results/*.csv + paper/tables/*.tex + paper/figures (radial, qualitative)
 scripts/make_figures.py  dataset / method figures and the dataset table (reads train data only)
 results/                 collected experiment records (CSV/JSON), committed
@@ -69,60 +72,43 @@ Everything under `vai_nvs/` and `scripts/` is our own code.
 
 ## Data
 
-The VAR 2026 NVS data is **not included**: it is distributed by the competition organisers and is subject
-to their terms. Get `VAI_NVS_DATA.zip` from the organisers and extract it into the repository root. The
-expected layout is:
+We use 6 stratified scenes from the public **[DL3DV/DL3DV-Benchmark](https://huggingface.co/datasets/DL3DV/DL3DV-Benchmark)**
+(CVPR 2024; accept the gated terms on Hugging Face once). Download and prepare them with:
 
-```
-phase1/
-  public_set/<scene>/      HCM0181 HCM0193 HCM0204 hcm0031 hcm0034   (test GT available)
-  private_set1/<scene>/    HCM0249 HCM0254 HCM0276 HCM1439 HNI0131 HNI0265 HNI0366 HNI0437   (no test GT)
-    train/images/*.JPG     1320x989 photos (1/4 of the original resolution)
-    train/sparse/0/        COLMAP model (cameras.bin, images.bin, points3D.bin), SIMPLE_RADIAL camera
-    test/test_poses.csv    image_name, qw..qz, tx..tz (world-to-camera, COLMAP convention), fx, fy, cx, cy, width, height
-    test/images/           ground truth, public_set only
+```bash
+python scripts/prepare_dl3dv.py          # ~2.2 GB total -> data/dl3dv/<scene>/
 ```
 
-Note: `images.bin` also contains the poses of the test images and of further frames that were not released
-(794 in total, see `results/dataset.csv`). Before training, `preprocess_colmap.py` keeps only the poses of
-`train/images` and drops every 3D point left with fewer than two train observations. The intrinsics and the
-remaining poses still come from a bundle adjustment that saw the test images; we cannot undo this, and it
-applies equally to every method.
+Expected layout per scene (`data/dl3dv/<scene>/`):
+
+```
+data/dl3dv/<scene>/        06da79666629 (dev), 6e11e7f4fea3 565553aa894b (mild test),
+                           ec1e44d4dc0f 7a9f97660be8 484c0aca40c1 (strong distorted test)
+  train/images/*.png       960x540 raw distorted photos (7/8 of registered frames)
+  train/sparse/0/          COLMAP model scaled to 960x540 (OPENCV camera)
+  test/test_poses.csv      1/8 held-out test poses (COLMAP world-to-camera)
+  test/images/*.png        raw held-out ground-truth test photos
+```
+
+Before training, `preprocess_colmap.py` strips all test poses from `images.bin` and drops every 3D point left
+with fewer than two training observations. The original DL3DV bundle adjustment saw all frames; this affects
+every compared method equally and is noted in Limitations.
 
 ## Environment
 
-Training needs an NVIDIA GPU with about 12 GB of free VRAM (developed on a 15 GB Colab **T4**) plus COLMAP. Runtime
-and memory from our runs (single scene, `train_summary.json`):
+Designed for **Kaggle GPU T4 x2** (15 GB VRAM each, ~4.5 h wall-clock for all 51 runs across both GPUs).
 
-| Setting | Wall-clock time | Peak VRAM |
-|---|---|---|
-| 7k iterations | 18–34 min | 4.7–11.7 GB |
-| 30k iterations, cap of 6M Gaussians | 2.3–4.1 h | 7.5–11.2 GB |
+### Option A: Kaggle GPU T4 x2 (recommended)
 
-### Option A: Google Colab (used for all reported runs)
-
-The notebook pulls the code and data from a **private Hugging Face dataset repo**, so Colab only needs a
-token.
-
-1. Prepare the repo once, from a local machine:
-   1. Copy `.env.example` to `.env` and set `HF_TOKEN` (write access) and `HF_REPO`.
-   2. Run:
-      ```bash
-      pip install huggingface_hub
-      python scripts/hf_sync.py data    # streams phase1/ out of VAI_NVS_DATA.zip, one commit per scene
-      python scripts/hf_sync.py code    # repeat after every change to vai_nvs/
-      ```
-2. Set up Colab:
-   - Add `HF_TOKEN` as a secret (enable notebook access).
-   - Switch to a GPU runtime.
-   - Open `notebooks/VAR_NVS_Train.ipynb` and set `HF_REPO` in cell 0.
-3. Run the notebook:
-   - Edit only the configuration block in cell 0 (`RUN_NAME`, `SCENES`, `SEED`, `ITERATIONS`, `OVERRIDES`),
-     then run all cells. The held-out split follows the scene's role (`vai_nvs/scenes.py`).
-   - Cell 2 clones upstream 3DGS, applies the two patches, builds the CUDA extensions, installs COLMAP, and
-     runs the self-checks.
-   - Long runs push a resumable checkpoint to the HF `checkpoints` branch every 5k iterations. If the Colab
-     session dies, re-run the cells and training continues from the last checkpoint.
+1. Locally, copy `.env.example` to `.env` (`HF_TOKEN`, `HF_REPO`) and push code:
+   ```bash
+   python scripts/hf_sync.py code
+   ```
+2. On Kaggle, open `notebooks/DL3DV_Kaggle_Train.ipynb`:
+   - **Settings:** Accelerator = **GPU T4 x2**, Internet = **On**.
+   - **Add-ons → Secrets:** add `HF_TOKEN` (Write access to `HF_REPO` + agreed terms on `DL3DV/DL3DV-Benchmark`).
+   - Run all cells (`BLOCKS = ['DEV']` first for a ~10 min sanity check, then `['P1', 'P2', 'P3', 'P4']`).
+   - Completed `(run_id, scene)` folders are pushed immediately to `HF_REPO`; re-running skips finished runs.
 
 ### Option B: local Linux machine
 
@@ -146,9 +132,9 @@ python -m vai_nvs.selfcheck   # CPU-only, no data needed -> "all self-checks OK"
 Analysis scripts (local, CPU; `pandas`, `matplotlib`, `opencv-python` from `requirements.txt`):
 
 ```bash
-python scripts/make_figures.py --data VAI_NVS_DATA.zip   # dataset figures + table (zip or extracted folder)
+python scripts/make_figures.py --data data/dl3dv          # dataset figures + table
 python scripts/hf_sync.py pull outputs                    # fetch all runs from the HF repo
-python scripts/aggregate.py --outputs outputs              # results/*.csv, paper/tables, paper/figures
+python scripts/aggregate.py --outputs outputs --data_root data  # results/*.csv, paper/tables, paper/figures
 ```
 
 Apply the two upstream patches listed under *Reused components* (see notebook cell 2 for the exact
@@ -172,6 +158,7 @@ Boolean fields come as `--flag` / `--no-flag`. **The defaults reproduce upstream
 | `train_test_exp` | False | Upstream per-image exposure affine (ablation) |
 | `lambda_scale` | 0 | Anisotropy penalty (ablation) |
 | `holdout_blocks`, `holdout_block_len` | 0, 6 | Hold out train views as a validation set, scored like the test set |
+| `data_device` | cpu | `"cuda"` caches 960×540 training views in VRAM (~0.5–1.8 GB) for faster training |
 | `seed` | 0 | Python / NumPy / PyTorch seed |
 
 Notebook presets (`PRESETS` in cell 0, ids as in `PROTOCOL.md`): `baseline` (B0), `undist_bilinear` (B1),
@@ -182,8 +169,8 @@ development experiments. A run is stored as `outputs/<preset>_<N>k_s<seed>/`.
 Command-line equivalent of one notebook run (test scene, 7k iterations, seed 0):
 
 ```bash
-python -m vai_nvs.pipeline --gs_repo gaussian-splatting --data_root phase1 --scenes HCM0204 \
-  --output_root outputs/lens_7k_s0 --iterations 7000 --max_gaussians 2500000 --seed 0 --lens_distortion
+python -m vai_nvs.pipeline --gs_repo gaussian-splatting --data_root data/dl3dv --scenes ec1e44d4dc0f \
+  --output_root outputs/lens_7k_s0 --iterations 7000 --max_gaussians 2500000 --data_device cuda --seed 0 --lens_distortion --no_zip
 ```
 
 The individual stages can also be run on their own:

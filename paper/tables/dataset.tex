@@ -1,21 +1,14 @@
-\begin{tabular}{llcrrrcccc}
+\begin{tabular}{llrrrccr}
 \toprule
-Scene & Split & Role & \#train & \#test & \#reg. & Test GT & $k_1$ & Vign. & Gap (mean/max) \\
+Scene & Role & \#train & \#test & \#reg. & $k_1$ & $k_2$ & Max shift (px) \\
 \midrule
-HCM0181 & public\_set & dev & 240 & 60 & 371 & yes & +0.0090 & no & 1.05 / 2 \\
-HCM0193 & public\_set & dev & 240 & 60 & 397 & yes & +0.0080 & no & 1.08 / 2 \\
-HCM0204 & public\_set & test & 240 & 60 & 409 & yes & +0.0100 & no & 1.25 / 5 \\
-hcm0031 & public\_set & test & 200 & 50 & 388 & yes & +0.0079 & no & 1.16 / 3 \\
-hcm0034 & public\_set & test & 240 & 60 & 337 & yes & +0.0078 & no & 1.07 / 2 \\
-HCM0249 & private\_set1 & unused & 240 & 60 & 306 & no & +0.0089 & no & 1.07 / 2 \\
-HCM0254 & private\_set1 & unused & 240 & 60 & 341 & no & +0.0098 & no & 1.07 / 2 \\
-HCM0276 & private\_set1 & unused & 240 & 60 & 372 & no & +0.0081 & no & 1.12 / 2 \\
-HCM1439 & private\_set1 & unused & 103 & 26 & 129 & no & +0.0076 & no & 2.04 / 6 \\
-HNI0131 & private\_set1 & distorted & 240 & 60 & 466 & no & -0.1148 & yes & 1.35 / 6 \\
-HNI0265 & private\_set1 & distorted & 205 & 52 & 257 & no & -0.1147 & yes & 2.04 / 4 \\
-HNI0366 & private\_set1 & unused & 240 & 60 & 357 & no & +0.0120 & no & 1.02 / 2 \\
-HNI0437 & private\_set1 & unused & 224 & 56 & 280 & no & +0.0138 & no & 1.05 / 2 \\
+06da79666629 & dev & 278 & 40 & 318 & -0.0249 & -0.0219 & 19.7 \\
+6e11e7f4fea3 & test & 279 & 40 & 319 & -0.0039 & +0.0024 & 2.1 \\
+565553aa894b & test & 318 & 46 & 364 & +0.0033 & -0.0001 & 4.0 \\
+ec1e44d4dc0f & distorted & 301 & 43 & 344 & -0.0653 & +0.0320 & 18.1 \\
+7a9f97660be8 & distorted & 275 & 40 & 315 & -0.0293 & -0.0108 & 17.5 \\
+484c0aca40c1 & distorted & 278 & 40 & 318 & +0.0322 & -0.0286 & 18.9 \\
 \midrule
-Total & & & 2892 & 724 & 4410 & 290 & & & \\
+Total & & 1729 & 249 & 1978 & & & \\
 \bottomrule
 \end{tabular}

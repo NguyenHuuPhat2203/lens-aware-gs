@@ -21,7 +21,7 @@
 
 \begin{document}
 
-\title{Train in the Camera You Test In:\\Lens-Aware 3D Gaussian Splatting\\for Drone Novel View Synthesis}
+\title{Train in the Camera You Test In:\\Lens-Aware 3D Gaussian Splatting\\for Real-World Novel View Synthesis}
 \titlerunning{Lens-Aware 3D Gaussian Splatting}
 \author{Nguyen Huu Phat \pending{team members}}
 \authorrunning{N.\,H.\,Phat et al.}
@@ -36,14 +36,15 @@ COLMAP before training. The undistortion resamples every photo bilinearly, and t
 judged against the original photographs, which are distorted and, for some lenses, vignetted. We study whether
 it is better to \emph{train in the camera one tests in}. A differentiable camera operator is placed between an
 unmodified 3DGS rasterizer and the loss. It renders a pinhole image on a padded canvas, applies the radial
-distortion as a precomputed bicubic warp, and multiplies by an image-circle vignette fitted from photo
-statistics. The same operator is used for training, validation and test rendering. On \NumScenes{} urban drone
-scenes of the VAR~2026 novel-view-synthesis data, we show that bilinear undistortion alone keeps only
-\HFBilinear\% of the high-frequency power of a photo (Lanczos: \HFLanczos\%). Under a protocol fixed before the
-final runs (same iterations, same Gaussian budget, three seeds), we compare against COLMAP undistortion,
-Lanczos undistortion and treating the raw photo as pinhole, with perceptual error (LPIPS) as the primary
-metric. \pending{one-sentence main result with mean $\Delta$LPIPS and 95\% CI, plus where it holds and where it does not.}
-\keywords{Novel view synthesis \and 3D Gaussian Splatting \and Camera model \and Lens distortion \and Drone imagery}
+distortion as a precomputed bicubic warp, and optionally multiplies by an image-circle vignette when mechanical
+corner cut-off is detected. The same operator is used for training, validation and test rendering. On \NumScenes{}
+real-world scenes selected a priori from the public DL3DV-Benchmark~\cite{ling2024dl3dv} spanning mild to strong
+radial distortion, we show that bilinear undistortion alone keeps only \HFBilinear\% of the high-frequency power
+of a photo (Lanczos: \HFLanczos\%). Under a protocol fixed before the final runs (same iterations, same Gaussian
+budget, three seeds, standard 1/8 novel-view test split), we compare against COLMAP undistortion, Lanczos
+undistortion and treating the raw photo as pinhole, with perceptual error (LPIPS) as the primary metric.
+\pending{one-sentence main result with mean $\Delta$LPIPS and 95\% CI, plus where it holds and where it does not.}
+\keywords{Novel view synthesis \and 3D Gaussian Splatting \and Camera model \and Lens distortion \and DL3DV}
 \end{abstract}
 
 %===============================================================================
@@ -51,7 +52,7 @@ metric. \pending{one-sentence main result with mean $\Delta$LPIPS and 95\% CI, p
 %===============================================================================
 
 Novel view synthesis (NVS) turns a set of posed photographs of a scene into a model that can render the scene
-from new viewpoints. For drone surveys of cities, such a model is the visual layer of a digital twin. Neural
+from new viewpoints, supporting digital twins, virtual tours and 3D mapping. Neural
 radiance fields~\cite{mildenhall2020nerf,barron2022mipnerf360,mueller2022instant} made NVS photorealistic, and
 3D Gaussian Splatting (3DGS)~\cite{kerbl2023gaussian} made it real-time by rasterising millions of anisotropic
 Gaussians instead of ray-marching a network.
@@ -68,9 +69,9 @@ consequences that are easy to overlook:
 \item \textbf{Domain mismatch at test time.} Novel views are scored against the \emph{original} test photos.
   A model trained on undistorted copies must be rendered and then distorted back, so its output is resampled
   twice relative to the photo it is compared with.
-\item \textbf{Lens effects that are not geometry.} Some lenses do not cover the full sensor. On two of our
-  scenes the frame corners are always black (Fig.~\ref{fig:vignette}). An undistorted pinhole model must
-  either explain these pixels with dark floaters or lose them.
+\item \textbf{Geometric loss at the frame border.} Under barrel distortion, the real camera sees beyond the
+  inscribed pinhole frame. Cropping or clamping loses border context, while forcing pinhole rays onto raw photos
+  creates multi-view inconsistency near the corners.
 \end{enumerate}
 
 \paragraph{Research question.}
@@ -79,21 +80,21 @@ produce better novel views than undistort-then-train, at equal iterations and Ga
 hypotheses fixed in advance (Sec.~\ref{sec:setup}). H1: lower LPIPS than COLMAP undistortion. H2: the gain is
 not explained by bilinear blur alone, i.e.\ it persists against Lanczos undistortion. H3: modelling the
 distortion matters beyond not resampling, i.e.\ it beats raw-as-pinhole training, most clearly under strong
-distortion. H4: the gain concentrates towards the image border. H5: vignette, canvas padding and bicubic
-warping each contribute.
+distortion. H4: the gain concentrates towards the image border. H5: canvas padding and bicubic warping each
+contribute.
 
 \paragraph{Contributions.}
 \begin{itemize}
 \item A \textbf{lens-aware training operator} for 3DGS (Sec.~\ref{sec:method}): pinhole rendering on a padded
-  canvas, followed by an inverse radial-distortion warp and an image-circle vignette fitted from photo
-  statistics. It is differentiable and needs no change to the CUDA rasterizer. Training, validation and test
-  rendering share it.
+  canvas, followed by an inverse \texttt{OPENCV} (radial and tangential) distortion warp and optional
+  image-circle vignetting. It is differentiable and needs no change to the CUDA rasterizer. Training, validation
+  and test rendering share it.
 \item A \textbf{controlled comparison} that separates the two effects of undistortion, resampling and
-  geometry, with Lanczos and raw-as-pinhole baselines, an equal Gaussian budget, several seeds, paired
+  geometry, with Lanczos and raw-as-pinhole baselines, an equal Gaussian budget, three seeds, paired
   per-image statistics and error maps per radial band of the image.
-\item A \textbf{data analysis} of the VAR~2026 drone NVS data (Sec.~\ref{sec:data}): camera models, vignetting,
-  how test frames are interleaved with training frames, and what this implies for validation.
-\item \pending{Empirical findings, including the negative ones (depth prior, exposure compensation, perceptual loss).}
+\item A \textbf{data analysis} of \NumScenes{} stratified scenes from DL3DV-Benchmark~\cite{ling2024dl3dv}
+  (Sec.~\ref{sec:data}): optical distortion regimes, resampling frequency loss, and train/test split geometry.
+\item \pending{Empirical findings and ablation results.}
 \end{itemize}
 
 %===============================================================================
@@ -169,54 +170,48 @@ with $\lambda=0.2$, and adaptively clones, splits and prunes Gaussians~\cite{ker
 Jacobian of a \emph{pinhole} projection; this is what ties the rasterizer to pinhole cameras.
 
 \subsection{Camera model}
-All scenes use one COLMAP \texttt{SIMPLE\_RADIAL} camera per scene: focal length $f$, principal point
-$\mathbf c$ and one radial coefficient $k_1$ ($k_2=0$; the implementation also accepts \texttt{RADIAL}). A
-point with normalised pinhole coordinates $\mathbf x_u$ appears in the photo at
+Every DL3DV-Benchmark scene uses one COLMAP \texttt{OPENCV} camera per scene: focal lengths $(f_x,f_y)$,
+principal point $(c_x,c_y)$, radial coefficients $(k_1,k_2)$ and tangential coefficients $(p_1,p_2)$
+(the implementation also supports \texttt{SIMPLE\_RADIAL} and \texttt{RADIAL} as the special case
+$f_x=f_y,\ p_1=p_2=0$). A point with normalised pinhole coordinates $(x_u,y_u)$ appears in the photo at
 \begin{equation}
-  \mathbf p = f\,\mathbf x_u\bigl(1+k_1 r_u^2+k_2 r_u^4\bigr)+\mathbf c,\qquad r_u=\lVert\mathbf x_u\rVert .
+  \begin{aligned}
+    x_d &= x_u(1+k_1 r_u^2+k_2 r_u^4) + 2p_1 x_u y_u + p_2(r_u^2+2x_u^2),\\
+    y_d &= y_u(1+k_1 r_u^2+k_2 r_u^4) + p_1(r_u^2+2y_u^2) + 2p_2 x_u y_u,
+  \end{aligned}
+  \qquad p_x=f_x x_d+c_x,\quad p_y=f_y y_d+c_y,
   \label{eq:distortion}
 \end{equation}
-We use COLMAP's pixel convention throughout: pixel index $i$ covers $[i,i+1)$, so its centre is at $i+\tfrac12$.
-The 3DGS projection follows the same convention (its optical axis lands at pixel index $c_x-\tfrac12$). An
-earlier version of our operator ignored the half-pixel offset; the development results in
-Sec.~\ref{sec:dev} were obtained with it, and all final runs use the corrected operator.
+where $r_u^2=x_u^2+y_u^2$~\cite{brown1966decentering}. We use COLMAP's pixel convention throughout: pixel index
+$i$ covers $[i,i+1)$, so its centre is at $i+\tfrac12$. The 3DGS projection follows the same convention (its
+optical axis lands at pixel index $c_x-\tfrac12$).
 
 \subsection{Lens-aware rendering operator}
-\paragraph{Inverse warp.} For every pixel centre $\mathbf p$ of the photo we need the pinhole position that
-sees the same ray. With $\mathbf x_d=(\mathbf p-\mathbf c)/f$, Eq.~\eqref{eq:distortion} is inverted by the
-fixed-point iteration
+\paragraph{Inverse warp.} For every pixel centre $(p_x,p_y)$ of the photo we need the pinhole position that sees
+the same ray. With $x_d=(p_x-c_x)/f_x,\ y_d=(p_y-c_y)/f_y$, Eq.~\eqref{eq:distortion} is inverted by 20
+fixed-point iterations:
 \begin{equation}
-  \mathbf x_u^{(t+1)}=\frac{\mathbf x_d}{1+k_1\lVert\mathbf x_u^{(t)}\rVert^2+k_2\lVert\mathbf x_u^{(t)}\rVert^4},
+  \mathbf x_u^{(t+1)}=\frac{\mathbf x_d-\boldsymbol\delta_{\text{tan}}(\mathbf x_u^{(t)})}{1+k_1\lVert\mathbf x_u^{(t)}\rVert^2+k_2\lVert\mathbf x_u^{(t)}\rVert^4},
   \qquad \mathbf x_u^{(0)}=\mathbf x_d ,
 \end{equation}
-which contracts with rate about $|2k_1r^2|$. This rate stays below $0.3$ for the strongest lens in the data,
-and 20 iterations are used. The sampling position is $\mathbf s(\mathbf p)=f\mathbf x_u+\mathbf c$. The map is
-computed once per scene and stored as a \texttt{grid\_sample} grid.
+where $\boldsymbol\delta_{\text{tan}}$ is the tangential term in Eq.~\eqref{eq:distortion}. The contraction rate
+stays below $0.25$ across our scenes, so 20 iterations converge to sub-millipixel accuracy. The sampling position
+is $(s_x,s_y)=(f_x x_u+c_x-\tfrac12,\ f_y y_u+c_y-\tfrac12)$, stored once per scene as a \texttt{grid\_sample}
+grid.
 
 \paragraph{Padded canvas.} Under barrel distortion ($k_1<0$) the corners of the photo see \emph{beyond} the
 pinhole frame (Fig.~\ref{fig:canvas}). We therefore render the pinhole image on a canvas enlarged by
 \[
 P_x=\Bigl\lceil\max\bigl(0,\,-\min s_x,\,\max s_x-(W-1)\bigr)\Bigr\rceil+2
 \]
-pixels per side, and likewise $P_y$. The canvas has the same focal length and principal point
-$\mathbf c+(P_x,P_y)$; the two extra pixels keep the bicubic support inside the canvas. For the strong lens
-this is $P_x\times P_y=\PadX\times\PadY$~px, i.e.\ 29\% more rendered pixels. For the mild lenses it is the
-2-pixel margin only.
+pixels per side, and likewise $P_y$. The canvas has the same focal lengths and principal point
+$(c_x+P_x,c_y+P_y)$; the two extra pixels keep the bicubic support inside the canvas. For \StrongScene{} this is
+$P_x\times P_y=\PadX\times\PadY$~px per side. For the mild lenses it is the 2-pixel margin only.
 
-\paragraph{Vignette.} On the strong-distortion camera the lens does not cover the frame corners. We model the
-cut-off by a soft image circle
-\begin{equation}
-  V(\mathbf p)=\sigma\!\left(\frac{\rho-\lVert\mathbf p-\mathbf o\rVert}{s}\right),
-\end{equation}
-with centre $\mathbf o$, radius $\rho$ and softness $s$, fitted once per scene as follows:
-\begin{enumerate}
-\item average all training photos at quarter resolution, so that scene content averages out;
-\item divide by a smooth interior trend (a quadratic in log-luminance fitted for $r<0.75$ of the half-diagonal);
-\item fit $(\mathbf o,\rho,s)$ to the resulting ratio on the outer band $r>0.7$ with Adam.
-\end{enumerate}
-The vignette is enabled only if at least two frame corners are darker than $32/255$ in \emph{every} photo, so
-that scene content cannot fake a cut-off. On HNI0131 this gives $\rho=\VigRadius$~px and $s=\VigSoft$~px
-(Fig.~\ref{fig:vignette}). The detection rule finds the cut-off only in \VignetteScenes{} (Table~\ref{tab:data}).
+\paragraph{Optional vignette.} For lenses with mechanical corner cut-off, our implementation includes an automatic
+image-circle vignette $V(\mathbf p)=\sigma\bigl((\rho-\lVert\mathbf p-\mathbf o\rVert)/s\bigr)$ fitted from photo
+statistics and enabled only when at least two frame corners are darker than $32/255$ in every training photo.
+None of the DL3DV-Benchmark cameras exhibit corner cut-off, so $V\equiv 1$ throughout our DL3DV experiments.
 
 \paragraph{Image formation and training.} The predicted photo is
 \begin{equation}
@@ -246,30 +241,31 @@ densification at the cap left large floaters unsplit.
 \section{Data}\label{sec:data}
 %===============================================================================
 
-\paragraph{Source and conditions.} We use phase~1 of the VAR~2026 novel-view-synthesis competition: drone
-image sequences of urban districts in Ho Chi Minh City (HCM) and Hanoi (HNI), distributed by the organisers to
-participants. \pending{usage conditions / licence as stated by the organisers}. The data is not
-redistributed with our code.
+\paragraph{Source and conditions.} We use \textbf{DL3DV-Benchmark}~\cite{ling2024dl3dv}, the official 140-scene
+real-world benchmark of DL3DV-10K hosted on Hugging Face (\texttt{DL3DV/DL3DV-Benchmark}) under the dataset's
+research terms of use. Unlike pre-undistorted 3DGS benchmarks (e.g.\ Mip-NeRF~360), DL3DV-Benchmark distributes
+both the original distorted COLMAP models (\texttt{nerfstudio/colmap/sparse/0}) and the raw quarter-resolution
+images (\texttt{nerfstudio/images\_4}, $960\times540$).
 
-\paragraph{Collection and format.}
+\paragraph{Scene selection and format.}
+To test both resampling blur and geometric distortion under a fixed compute budget, we scanned the 141 camera
+files in \texttt{DL3DV/DL3DV-Benchmark} prior to training and selected \NumScenes{} clean \texttt{OPENCV} scenes
+stratified by maximum corner pixel shift at $960\times540$:
 \begin{itemize}
-\item File names of the form \texttt{DJI\_<time>\_<index>\_V.JPG} indicate DJI drones flying continuous
-  sequences.
-\item Photos are provided at a quarter of the original resolution, $1320\times989$ pixels.
-\item Each scene comes with a COLMAP model reconstructed by the organisers, with a single
-  \texttt{SIMPLE\_RADIAL} camera.
-\item Of the released frames of a scene, 80\% are training photos and 20\% are test frames (data README). Test
-  frames are given only as poses and intrinsics in \texttt{test\_poses.csv}; their photos are released only for
-  the five public scenes.
+\item \textbf{Mild distortion (\texttt{test}):} \texttt{6e11e7f4fea3} and \texttt{565553aa894b}
+  (corner shift \MaxDistMild--4.0~px).
+\item \textbf{Strong distortion (\texttt{distorted}):} \texttt{ec1e44d4dc0f}, \texttt{7a9f97660be8} (barrel,
+  $k_1<0$) and \texttt{484c0aca40c1} (wide-angle, $k_1>0, k_2<0$), with corner shifts of 17.5--18.9~px.
+\item \textbf{Development (\texttt{dev}):} \texttt{06da79666629} (barrel, 19.7~px) for sanity checks.
 \end{itemize}
-Table~\ref{tab:data} lists all \NumScenes{} scenes: \NumTrain{} training photos, \NumTestPoses{} test poses,
-\NumTestGT{} test photos with ground truth. Figure~\ref{fig:samples} shows one photo per scene.
+Following standard NVS practice, every 8th registered frame (sorted by frame index) is held out as test ground
+truth, giving \NumTrain{} training photos and \NumTestGT{} test photos across the \NumScenes{} scenes
+(Table~\ref{tab:data}, Fig.~\ref{fig:samples}).
 
 \begin{table}[t]
 \centering
-\caption{The VAR~2026 phase-1 scenes. \#reg.: poses in the provided \texttt{images.bin} (train + test + frames
-that were not released). Gap: frame-index distance from each test frame to the nearest training frame. Roles
-are fixed in our protocol (Sec.~\ref{sec:setup}).}
+\caption{Selected DL3DV-Benchmark scenes ($960\times540$ raw PNG, \texttt{OPENCV} camera model, 1/8 test split).
+Roles are fixed in \texttt{PROTOCOL.md} before running the final experiment matrix.}
 \label{tab:data}
 \scriptsize
 \maybeinput{tables/dataset.tex}{run scripts/make\_figures.py}
@@ -278,69 +274,57 @@ are fixed in our protocol (Sec.~\ref{sec:setup}).}
 \begin{figure}[t]
 \centering
 \maybegraphic{\linewidth}{samples.pdf}{samples}
-\caption{One training photo per scene, with protocol role and radial coefficient $k_1$.}
+\caption{One training photo per selected DL3DV-Benchmark scene, with protocol role, $k_1$, and maximum corner
+displacement at $960\times540$.}
 \label{fig:samples}
 \end{figure}
 
-\paragraph{Inspection.} Inspecting the data gave five observations that shape our protocol.
+\paragraph{Inspection.} Inspecting the data reveals four properties that shape our protocol:
 \begin{enumerate}
-\item \textbf{Two lens families.} Eleven scenes have mild pincushion distortion ($k_1\in[+0.008,+0.014]$; on
-  HCM0204 the corners move by \MaxDistMild~px). HNI0131 and HNI0265 share a strong barrel lens
-  ($k_1=-0.115$, up to \MaxDistStrong~px) whose image circle does not cover the frame corners
-  (Figs.~\ref{fig:distortion} and~\ref{fig:vignette}). Neither strong-distortion scene has public test photos.
-\item \textbf{Interpolation, not extrapolation.} Test frames are mostly isolated single frames between training
-  frames: for \GapOneShare\% of all test frames the nearest training frame is the adjacent one
-  (Fig.~\ref{fig:frames}, Table~\ref{tab:data}). A validation split of \emph{contiguous} blocks would therefore
-  be harder than the test set. For the scenes without test photos we hold out isolated training frames instead.
-\item \textbf{Leakage through the reconstruction.} \texttt{images.bin} contains the poses of the test frames
-  and of \NumUnreleased{} further frames that were never released. The intrinsics and training poses come from
-  a bundle adjustment that saw the test photos. We remove all non-training poses, and every 3D point left with
-  fewer than two training observations, before training. The bundle-adjustment leakage itself cannot be
-  removed. It affects all compared methods equally.
-\item \textbf{Near duplicates.} Consecutive frames are seconds apart (file time stamps) and overlap strongly.
-  This is what makes NVS possible here, and it is also why frames and not scenes are the unit of the
-  train/test split.
-\item \textbf{Coverage and bias.} The scenes are dense urban districts of two cities, photographed in daylight
-  from orbit-like trajectories. Conclusions may not transfer to other lenses, altitudes or scene types.
+\item \textbf{Two distortion regimes with full test GT.} On \MildScene{} the maximum displacement is
+  \MaxDistMild~px, whereas on \StrongScene{} it reaches \MaxDistStrong~px (Fig.~\ref{fig:distortion}). Both
+  regimes have complete test ground truth, allowing direct quantitative evaluation of H1--H5.
+\item \textbf{Resampling blur dominates even under mild distortion.} Bilinear undistortion of \MildScene{} retains
+  only \HFBilinear\% of the high-frequency power above 0.25~cycles/px, whereas Lanczos-4 retains \HFLanczos\%
+  (Fig.~\ref{fig:resampling}).
+\item \textbf{Uniform 1/8 test interleaving.} With every 8th frame held out, \GapOneShare\% of test frames sit
+  adjacent to a training frame (Fig.~\ref{fig:frames}), matching standard NVS interpolation benchmarks.
+\item \textbf{Reconstruction leakage.} The official DL3DV COLMAP bundle adjustment included all frames when
+  estimating camera intrinsics and poses. We strip all test poses from \texttt{images.bin} and drop every 3D point
+  with fewer than two training tracks before training; the shared bundle-adjustment initialisation affects all
+  methods equally.
 \end{enumerate}
 
 \begin{figure}[t]
 \centering
 \maybegraphic{0.62\linewidth}{trajectory.pdf}{trajectory}\hfill
 \maybegraphic{0.36\linewidth}{frame_gap.pdf}{frame gap}
-\caption{Left: camera centres of a mild-lens and a strong-lens scene, seen from above. Test poses (red) are
-interleaved with training frames (blue); grey poses are registered but not released. Right: distance in frame
-index from each test frame to the nearest training frame, over all scenes.}
+\caption{Left: camera centres of \MildScene{} and \StrongScene{}, seen from above. Test poses (red, 1/8 split)
+are uniformly interleaved with training frames (blue). Right: frame-index distance from each test frame to the
+nearest training frame.}
 \label{fig:frames}
 \end{figure}
 
 \begin{figure}[t]
 \centering
-\maybegraphic{0.8\linewidth}{distortion.pdf}{distortion}
-\caption{Displacement between the real camera and a pinhole camera, for the two lens families.}
+\maybegraphic{0.85\linewidth}{distortion.pdf}{distortion}
+\caption{Pixel displacement between the real \texttt{OPENCV} camera and a pinhole camera for a mild scene
+(\MildScene{}) and a strong barrel scene (\StrongScene{}) at $960\times540$.}
 \label{fig:distortion}
 \end{figure}
 
 \begin{figure}[t]
 \centering
-\maybegraphic{\linewidth}{vignette.pdf}{vignette}
-\caption{HNI0131: the lens does not cover the frame corners. The image circle is fitted from the mean of all
-training photos.}
-\label{fig:vignette}
-\end{figure}
-
-\begin{figure}[t]
-\centering
 \maybegraphic{0.48\linewidth}{lens_canvas.pdf}{canvas}
-\caption{Under barrel distortion the photo (red outline, mapped to pinhole coordinates) sees beyond the
-pinhole frame (dashed). We render the padded canvas (green).}
+\caption{Under barrel distortion (\StrongScene{}), the raw photo (red outline, mapped to pinhole coordinates)
+sees beyond the pinhole frame (dashed). We render the padded canvas (green, $+\PadX\times\PadY$~px per side).}
 \label{fig:canvas}
 \end{figure}
 
 \begin{figure}[t]
 \centering
 \maybegraphic{\linewidth}{resampling.pdf}{resampling}
-\caption{Undistorting training photos of HCM0204 ($k_1=+0.010$) to a pinhole camera with the same intrinsics.
+\caption{Undistorting training photos of \MildScene{} to a pinhole camera with the same intrinsics.
 Crops: original, bilinear (as COLMAP's undistorter) and Lanczos-4. Right: radially averaged power spectrum
 relative to the original photo, over 12 photos. Above 0.25 cycles/px bilinear keeps \HFBilinear\% of the
 power, Lanczos \HFLanczos\%.}
@@ -351,47 +335,46 @@ power, Lanczos \HFLanczos\%.}
 \section{Experimental Setup}\label{sec:setup}
 %===============================================================================
 
-The protocol below was fixed (\texttt{PROTOCOL.md}, 1~December~2026) before any run of the final experiment
-matrix.
+The protocol below was fixed (\texttt{PROTOCOL.md}, 7~December~2026) before running the final experiment matrix.
 
 \paragraph{Scenes and splits.} Every scene is used in one role:
 \begin{itemize}
-\item \emph{Development}: HCM0181 and HCM0193. These were used while developing the method, including
-  comparisons on their test photos, and are reported only as development results (Sec.~\ref{sec:dev}).
-\item \emph{Test}: HCM0204, hcm0031 and hcm0034. Models are trained on all training frames and evaluated once
-  on the 170 test photos, with the locked configuration.
-\item \emph{Strong distortion}: HNI0131 and HNI0265. There are no test photos, so 24 isolated training frames
-  are held out and scored exactly like test frames.
+\item \emph{Development}: \texttt{06da79666629} (barrel, 19.7~px), used for pipeline verification.
+\item \emph{Mild test (\texttt{test})}: \texttt{6e11e7f4fea3} and \texttt{565553aa894b} (86 test photos total).
+\item \emph{Strong distortion (\texttt{distorted})}: \texttt{ec1e44d4dc0f}, \texttt{7a9f97660be8} and
+  \texttt{484c0aca40c1} (123 test photos total).
 \end{itemize}
-The remaining private scenes are not used.
+All five evaluation scenes train on 100\% of their training frames (\texttt{holdout\_blocks=0}) and are scored on
+their held-out 1/8 test photos.
 
 \paragraph{Methods.} All methods share 7\,000 iterations, the upstream 3DGS hyperparameters, the same seeds
 and a budget of at most $N_{\max}=2.5$M Gaussians. They differ only in the training images and in the camera
 they are rendered through:
 \begin{itemize}
 \item \textbf{B0}: COLMAP undistortion, i.e.\ the standard pipeline.
-\item \textbf{B1}: the same pinhole camera, with images resampled by OpenCV bilinear and written at JPEG
-  quality~100. This controls for COLMAP's image writer.
+\item \textbf{B1}: the same pinhole camera, with images resampled by OpenCV bilinear (lossless PNG). This
+  controls for COLMAP's image writer.
 \item \textbf{B2}: as B1, but with Lanczos-4 resampling. This tests whether a better interpolator closes the gap.
-\item \textbf{B3}: raw photos treated as pinhole ($k=0$). This means no resampling but the wrong geometry.
-\item \textbf{Ours}: the lens operator.
-\item \textbf{A1--A3}: ours without vignette, without canvas pad, and with a bilinear warp.
+\item \textbf{B3}: raw photos treated as pinhole ($k_1=k_2=p_1=p_2=0$). No resampling, wrong geometry.
+\item \textbf{Ours}: the differentiable \texttt{OPENCV} lens operator (padded canvas + bicubic warp).
+\item \textbf{A2, A3}: ours without canvas padding (\texttt{lens\_nopad}) and with a bilinear warp
+  (\texttt{lens\_bilinear}).
 \end{itemize}
-Every method is \emph{evaluated} through the full camera model against the original photo with the same
-metric code, so pinhole baselines are distorted back with the same bicubic warp. Test-scene runs use seeds
-0, 1 and 2. The baselines B1--B3 and the ablations A1--A3 use seed~0.
+Every method is \emph{evaluated} through the full camera model against the original raw test photo with the same
+metric code, so pinhole baselines are distorted back with the same bicubic warp. B0 and Ours run with seeds
+0, 1 and 2 across all five evaluation scenes (30 runs); B1--B3 run with seed~0 across all five scenes (15 runs);
+A2--A3 run with seed~0 across the three strong-distortion scenes (6 runs; 51 runs total).
 
 \paragraph{Training details.}
 \begin{itemize}
-\item Reference 3DGS implementation at commit \texttt{54c035f}, with its anti-aliasing option enabled.
-\item Adam, with the upstream learning rates. The position learning rate decays over the upstream 30k-step
-  schedule, which is truncated at 7k.
-\item SH degree raised every 1\,000 iterations.
-\item Densification every 100 iterations from iteration 500, gradient threshold $2\cdot10^{-4}$, opacity reset
-  every 3\,000 iterations.
-\item Full resolution ($1320\times989$), $\lambda_{\text{D-SSIM}}=0.2$, black background.
-\item One NVIDIA T4 (16\,GB) on Google Colab. The GPU, PyTorch, CUDA and upstream commit are recorded with
-  every run.
+\item Reference 3DGS implementation at commit \texttt{54c035f}, with anti-aliasing enabled.
+\item Adam, with upstream learning rates (position LR on the 30k schedule, truncated at 7k).
+\item SH degree raised every 1\,000 iterations; densification every 100 iterations from iteration 500, gradient
+  threshold $2\cdot10^{-4}$, opacity reset every 3\,000 iterations.
+\item $960\times540$ raw PNG resolution, $\lambda_{\text{D-SSIM}}=0.2$, black background.
+\item Two NVIDIA T4 GPUs (16\,GB each) on Kaggle running independent runs in parallel, with training views cached
+  in GPU memory (\texttt{data\_device=cuda}, staying under 75\% VRAM). The GPU, PyTorch, CUDA and upstream commit
+  are recorded with every run.
 \end{itemize}
 
 \paragraph{Metrics.} \textbf{LPIPS}~\cite{zhang2018lpips} (AlexNet, lower is better) is the primary metric.
@@ -418,19 +401,20 @@ this interval is optimistic, and per-scene results are reported alongside it.
 
 \begin{table}[t]
 \centering
-\caption{Test scenes (HCM0204, hcm0031, hcm0034; 170 test photos), 7k iterations, $N_{\max}=2.5$M. Mean
-$\pm$ std over seeds where several seeds exist. Best in bold.}
+\caption{Mild-distortion test scenes (\texttt{6e11e7f4fea3}, \texttt{565553aa894b}; 86 test photos), 7k iterations,
+$N_{\max}=2.5$M. Mean $\pm$ std over seeds where several seeds exist. Best in bold.}
 \label{tab:main-test}
 \scriptsize
-\maybeinput{tables/main_test.tex}{pending: runs P1--P3 on the test scenes}
+\maybeinput{tables/main_test.tex}{pending: runs P1--P3 on the mild test scenes}
 \end{table}
 
 \begin{table}[t]
 \centering
-\caption{Strong-distortion scenes (HNI0131, HNI0265), held-out isolated training frames.}
+\caption{Strong-distortion test scenes (\texttt{ec1e44d4dc0f}, \texttt{7a9f97660be8}, \texttt{484c0aca40c1};
+123 test photos), 7k iterations, $N_{\max}=2.5$M.}
 \label{tab:main-distorted}
 \scriptsize
-\maybeinput{tables/main_distorted.tex}{pending: runs P1, P3, P4 on HNI0131/HNI0265}
+\maybeinput{tables/main_distorted.tex}{pending: runs P1--P4 on the strong-distortion scenes}
 \end{table}
 
 \begin{table}[t]
@@ -461,15 +445,15 @@ the evidence is weak (e.g.\ CI crossing zero, PSNR changes).}
 concentrated at the border (geometry)? Relate to the displacement map in Fig.~\ref{fig:distortion}.}
 
 \subsection{Ablations (H5)}
-\pending{A1--A3 on HNI0131/HNI0265 from Table~\ref{tab:main-distorted}: effect of the vignette on the corner
-band b3, of the canvas pad, and of bicubic vs bilinear warping.}
+\pending{A2--A3 on the three strong-distortion scenes from Table~\ref{tab:main-distorted}: effect of the canvas pad
+and of bicubic vs bilinear warping.}
 
 \subsection{Qualitative results and failure cases}
 \begin{figure}[t]
 \centering
-\maybegraphic{\linewidth}{qualitative_HCM0204.pdf}{pending: qualitative figure (aggregate.py)}
-\caption{HCM0204, seed 0. Images are chosen by rule, not by hand: largest gain, median gain, and the largest
-loss of Ours vs B0 in LPIPS. Centre and corner crops.}
+\maybegraphic{\linewidth}{qualitative_ec1e44d4dc0f.pdf}{pending: qualitative figure (aggregate.py)}
+\caption{\StrongScene{}, seed 0. Images are chosen by rule, not by hand: largest gain, median gain, and the
+largest loss of Ours vs B0 in LPIPS. Centre and corner crops.}
 \label{fig:qualitative}
 \end{figure}
 
@@ -479,57 +463,34 @@ loss of Ours vs B0 in LPIPS. Centre and corner crops.}
 \pending{Gaussians, training time and memory from Table~\ref{tab:main-test}. Expected cost of Ours: the canvas
 margin (up to 29\% more pixels on the strong lens), the bicubic warp, and full-size raw photos kept in host memory.}
 
-\subsection{Development results}\label{sec:dev}
-Table~\ref{tab:dev} lists every development run on HCM0181 and HCM0193, with held-out metrics as recorded.
-These runs predate the protocol and are not part of the evidence for H1--H5:
-\begin{itemize}
-\item they use one seed;
-\item their Gaussian counts differ;
-\item several were validated in the COLMAP-undistorted domain (``undist''), which is easier than the raw
-  domain and not comparable with it;
-\item they used the operator before the half-pixel fix.
-\end{itemize}
-Two observations motivated the final study:
-\begin{enumerate}
-\item Within the raw domain on HCM0181 at 7k iterations, training through the lens model reduced held-out LPIPS
-  from 0.2465 to 0.1821. This run also grew more Gaussians (4.93M vs 3.50M), which is why the final protocol
-  caps $N$.
-\item In the undistorted domain, neither a monocular depth prior from Depth Anything
-  V2~\cite{yang2024depthanythingv2}, nor per-image exposure compensation, nor their combination with a
-  perceptual loss improved over denser densification alone. We therefore dropped them.
-\end{enumerate}
+\subsection{Development checks}\label{sec:dev}
+The development scene \texttt{06da79666629} is used exclusively for end-to-end verification before locking and
+running the five evaluation scenes (Table~\ref{tab:dev}).
 
 \begin{table}[t]
 \centering
-\caption{Development runs (one seed each). Domain: images the held-out views were scored on (raw = original
-photo through the camera model; undist = COLMAP-undistorted copy; rows from different domains are not
-comparable). grad: densification gradient threshold; until: last densification iteration.}
+\caption{Development runs on \texttt{06da79666629} (one seed each).}
 \label{tab:dev}
 \scriptsize
-\maybeinput{tables/dev_runs.tex}{run scripts/aggregate.py}
+\maybeinput{tables/dev_runs.tex}{pending: dev runs}
 \end{table}
 
 %===============================================================================
 \section{Limitations}
 %===============================================================================
 \begin{itemize}
-\item \textbf{No test photos for the strong lens.} H3 and H5 on HNI0131/HNI0265 rest on 24 held-out training
-  frames per scene. These follow the test distribution (isolated frames), but they are fewer and come from the
-  same flight.
-\item \textbf{Reconstruction leakage.} Intrinsics and poses come from a bundle adjustment that included the
-  test photos. All methods share this advantage, so absolute scores are optimistic.
-\item \textbf{Fixed camera parameters.} $k_1$, the principal point and the vignette are taken from COLMAP and
-  from photo statistics, and are not refined during training. Errors in them become errors of our method.
-  Making them learnable is a natural extension, since the operator is differentiable.
-\item \textbf{Lens families.} The data contains only \texttt{SIMPLE\_RADIAL} cameras with
-  $|k_1|\le0.115$. A single pinhole canvas cannot represent fisheye fields of view, for which projection-level
-  methods~\cite{wu20253dgut,liao2024fisheyegs} are needed.
-\item \textbf{Budget.} The main protocol uses 7k iterations to afford several seeds and baselines on a single
-  T4. \pending{state whether the 30k confirmation (P6) was run and what it showed.}
-\item \textbf{Statistics.} The bootstrap interval treats images as independent. With three test scenes,
-  scene-level variation is only partially captured.
-\item \textbf{Score normalisation.} The competition score uses an assumed PSNR normaliser of 50. We
-  therefore draw conclusions from LPIPS, PSNR and SSIM, not from the score.
+\item \textbf{Reconstruction leakage.} Intrinsics and poses come from the official DL3DV bundle adjustment that
+  saw all frames. All methods share this advantage, so absolute scores are optimistic.
+\item \textbf{Fixed camera parameters.} The \texttt{OPENCV} distortion coefficients and principal point are taken
+  from COLMAP and are not refined during training. Errors in them become errors of our method; making them
+  learnable is a natural extension since the operator is differentiable.
+\item \textbf{Lens families.} The evaluated scenes use \texttt{OPENCV} perspective cameras with up to 19~px
+  corner shift at $960\times540$. A single pinhole canvas cannot represent ultra-wide fisheye fields of view, for
+  which projection-level methods~\cite{wu20253dgut,liao2024fisheyegs} are needed.
+\item \textbf{Budget.} The main protocol uses 7k iterations ($N_{\max}=2.5$M) to afford three seeds and all
+  baselines/ablations on Kaggle T4 GPUs.
+\item \textbf{Statistics.} The bootstrap interval treats images as independent. With five evaluation scenes
+  (2 mild, 3 strong), scene-level variation is only partially captured.
 \item \pending{failure cases observed in the final runs}
 \end{itemize}
 
@@ -537,14 +498,15 @@ comparable). grad: densification gradient threshold; until: last densification i
 \section{Conclusion}
 %===============================================================================
 We asked whether 3DGS should be trained in the camera it is tested in. The undistort-then-train practice
-low-pass filters every training photo, and it cannot represent lens effects such as an image-circle cut-off.
-Our operator renders on a padded pinhole canvas and maps the result through the real lens. It keeps the
-rasterizer unchanged and makes training, validation and test rendering consistent.
+low-pass filters every training photo and introduces a train-test domain mismatch at the borders.
+Our operator renders on a padded pinhole canvas and maps the result through the real \texttt{OPENCV} lens. It
+keeps the rasterizer unchanged and makes training, validation and test rendering consistent.
 \pending{Summarise the confirmed and the rejected hypotheses with their effect sizes, and the main limitation.}
 
 \paragraph{Code and data.} Code, protocol, configurations and per-image results:
-\url{https://github.com/NguyenHuuPhat2203/lens-aware-gs}. Checkpoints: \pending{public link}. The
-competition data must be obtained from the organisers.
+\url{https://github.com/NguyenHuuPhat2203/lens-aware-gs}. Dataset: public \texttt{DL3DV/DL3DV-Benchmark} on
+Hugging Face~\cite{ling2024dl3dv} (prepared with \texttt{scripts/prepare\_dl3dv.py}). Checkpoints:
+\pending{public link}.
 
 \paragraph{Use of AI assistants.} AI assistants were used for code review, drafting \LaTeX{} and editing the
 English text. All experiments, numbers, citations and claims were checked by the authors, who take

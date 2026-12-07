@@ -1,5 +1,9 @@
 # secrets
 .env
+.kaggle/
+
+# local session exports
+omp-session-*.html
 
 # python / tooling
 __pycache__/
@@ -16,6 +20,7 @@ gaussian-splatting/
 
 # data (competition license: distribute via HF / instructions only)
 VAI_NVS_DATA.zip
+data/
 phase1/
 train_undist/
 .colmap_work/
