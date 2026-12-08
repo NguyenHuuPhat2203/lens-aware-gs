@@ -240,6 +240,9 @@ def prepare_train_dir(
     model_id = read_camera_model_id(cameras_bin)
     assert model_id in PINHOLE_MODEL_IDS, f"undistorter produced camera model id {model_id}"
     print(f"  undistorted: {len(list_image_names(output_dir / 'images'))} images -> {output_dir}")
+    from vai_nvs import status
+
+    status.report("colmap_undist_ok", scene=train_dir.parent.name, interp=interp)
     return output_dir
 
 

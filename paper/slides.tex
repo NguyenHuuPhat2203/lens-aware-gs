@@ -22,7 +22,7 @@
 
 \title{Train in the Camera You Test In}
 \subtitle{Lens-aware 3D Gaussian Splatting on DL3DV-Benchmark}
-\author{Nguyen Huu Phat \pending{team}}
+\author{Nguyen Huu Phat}
 \institute{CO3133 Deep Learning and Applications --- HCMUT}
 \date{December 2026}
 
@@ -151,7 +151,7 @@ dev & \texttt{06da79666629} & sanity check only \\
 \textbf{distorted} & \texttt{ec1e44d4dc0f}, \texttt{7a9f97660be8}, \texttt{484c0aca40c1} & 123 test photos (1/8) \\
 \bottomrule
 \end{tabular}\\[5mm]
-7k iterations \;$\cdot$\; $\le$2.5M Gaussians \;$\cdot$\; seeds 0/1/2 \;$\cdot$\; Kaggle 2$\times$T4\\[3mm]
+7k iterations \;$\cdot$\; $\le$2.5M Gaussians \;$\cdot$\; seeds 0/1/2 \;$\cdot$\; Tesla T4 (Kaggle + Colab)\\[3mm]
 test poses stripped from \texttt{images.bin} before training
 \end{frame}
 
@@ -186,37 +186,66 @@ all scored through the full camera against the original raw test photo
 \end{frame}
 
 %-------------------------------------------------------------------------------
-\begin{frame}{Results}
+\begin{frame}{Results: main comparison (51 runs)}
 \centering
-\tiny
+\scriptsize
+\textbf{Mild distortion} (\texttt{6e11e7f4fea3}, \texttt{565553aa894b}; 86 test photos)\\[1mm]
 \maybeinput{tables/main_test.tex}{pending: test scenes}\\[3mm]
-\maybeinput{tables/paired_test.tex}{pending: paired vs B0}\\[3mm]
+\textbf{Strong distortion} (\texttt{ec1e44d4dc0f}, \texttt{7a9f97660be8}, \texttt{484c0aca40c1}; 123 test photos)\\[1mm]
 \maybeinput{tables/main_distorted.tex}{pending: strong-lens scenes}
 \end{frame}
 
 %-------------------------------------------------------------------------------
-\begin{frame}{Where the gain is}
+\begin{frame}{Paired statistics vs B0 and efficiency}
 \centering
-\maybegraphic{0.7\linewidth}{radial_distorted.pdf}{pending: radial bands}\\[2mm]
-\maybegraphic{0.95\linewidth}{qualitative_ec1e44d4dc0f.pdf}{pending: qualitative (rule-picked)}
+\scriptsize
+\textbf{Mild test} (paired vs B0)\\[1mm]
+\maybeinput{tables/paired_test.tex}{pending: paired vs B0}\\[3mm]
+\textbf{Strong distortion} (paired vs B0)\\[1mm]
+\maybeinput{tables/paired_distorted.tex}{pending: paired vs B0 (distorted)}\\[3mm]
+\footnotesize
+\textbf{Efficiency (Tesla T4):} Ours uses \textbf{1.52--1.55\,GB} VRAM vs 3.26--3.53\,GB for B0--B2 ($-55\%$ VRAM, zero duplicated images on disk), at $\sim$12\% extra time (8.8 vs 7.8 min).
+\end{frame}
+
+%-------------------------------------------------------------------------------
+\begin{frame}{Where the gain is: radial bands (strong distortion)}
+\centering
+\maybegraphic{0.86\linewidth}{radial_distorted.pdf}{pending: radial bands}\\[2mm]
+\footnotesize
+Blur (vs B0) hurts the whole frame; wrong geometry (B3) and missing pad (A2) collapse at corners b2--b3
+\end{frame}
+
+%-------------------------------------------------------------------------------
+\begin{frame}{Qualitative results (\StrongScene{}, seed 0, rule-picked)}
+\centering
+\maybegraphic{0.88\linewidth}{qualitative_ec1e44d4dc0f.pdf}{pending: qualitative (rule-picked)}\\[1mm]
+\footnotesize
+Largest gain ($-0.044$), median ($-0.033$), worst ($-0.013$): Ours improves over B0 on 100\% of \StrongScene{} test views
 \end{frame}
 
 %-------------------------------------------------------------------------------
 \begin{frame}{Limitations and takeaway}
 \begin{columns}[t]
-\column{0.5\linewidth}
+\column{0.44\linewidth}
 \textbf{Limits}
 \begin{itemize}\small
-\item poses/intrinsics from DL3DV BA that saw all frames
+\item poses/intrinsics from DL3DV BA (all frames)
 \item \texttt{OPENCV} params fixed (not learned)
-\item 7k iterations; 5 eval scenes
+\item 7k iters; 5 eval scenes; 1 seed on B1--B3/A2--A3
 \item no ultra-wide fisheye (single pinhole canvas)
+\item rare floater outlier (1/627 frames)
 \end{itemize}
-\column{0.5\linewidth}
-\textbf{Takeaway}\\[2mm]
-\pending{one-line result per hypothesis}\\[6mm]
-\small code + protocol + per-image results:\\
-\texttt{github.com/NguyenHuuPhat2203/lens-aware-gs}
+\column{0.54\linewidth}
+\textbf{Takeaway (H1--H5)}
+\begin{itemize}\scriptsize
+\item \textbf{H1 (vs B0):} \textbf{Confirmed} --- 98--99\% wins, $\Delta$LPIPS $-0.034$/$-0.032$, $+0.62$/$+1.92$\,dB
+\item \textbf{H2 (vs Lanczos):} \textbf{Tied} --- Lanczos matches LPIPS; Ours edges barrel scenes at $-55\%$ VRAM
+\item \textbf{H3 (vs raw pinhole):} \textbf{Confirmed} on strong lenses ($-0.027$ LPIPS, $+1.25$\,dB, 99\% wins)
+\item \textbf{H4 (radial):} \textbf{Nuanced} --- blur hits whole frame (vs B0); geometry hits corners b2--b3 (vs B3)
+\item \textbf{H5 (ablations):} \textbf{Confirmed} --- pad $+2.05$\,dB corner PSNR; bicubic $-0.0048$ LPIPS
+\end{itemize}
+\vspace{1mm}
+\scriptsize\texttt{github.com/NguyenHuuPhat2203/lens-aware-gs}
 \end{columns}
 \end{frame}
 

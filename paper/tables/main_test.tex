@@ -1,0 +1,11 @@
+\begin{tabular}{lccccccc}
+\toprule
+Method & PSNR$\uparrow$ & SSIM$\uparrow$ & LPIPS$\downarrow$ & Score$\uparrow$ & \#G (M) & Train (min) & Seeds \\
+\midrule
+B0 COLMAP undist. & 27.90\,$\pm$\,0.02 & 0.8958\,$\pm$\,0.0008 & 0.1597\,$\pm$\,0.0005 & 0.7723\,$\pm$\,0.0004 & 0.43 & 8 & 3 \\
+B1 OpenCV bilinear & 28.53 & 0.9066 & 0.1376 & 0.7881 & 0.50 & 8 & 1 \\
+B2 OpenCV Lanczos & \textbf{28.55} & \textbf{0.9090} & 0.1266 & \textbf{0.7934} & 0.58 & 8 & 1 \\
+B3 raw as pinhole & 28.38 & 0.9061 & \textbf{0.1260} & 0.7917 & 0.62 & 8 & 1 \\
+Ours (lens) & 28.49\,$\pm$\,0.08 & 0.9077\,$\pm$\,0.0009 & 0.1268\,$\pm$\,0.0004 & 0.7925\,$\pm$\,0.0008 & 0.57 & 9 & 3 \\
+\bottomrule
+\end{tabular}

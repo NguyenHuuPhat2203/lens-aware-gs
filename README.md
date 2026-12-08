@@ -44,8 +44,10 @@ vai_nvs/                 our code (importable package)
   submission.py          validate and zip a submission
   test_poses.py          CSV schema
   scenes.py              scene discovery; scene roles of the protocol
+  status.py              lightweight HF status beacon for Kaggle/Colab runs
   selfcheck.py           CPU-only self-checks of every module
 notebooks/DL3DV_Kaggle_Train.ipynb  Kaggle GPU T4 x2 driver: parallel 2-GPU runner, HF auto-resume
+notebooks/DL3DV_Colab_Train.ipynb   Google Colab Tesla T4 driver: single-GPU runner, HF auto-resume
 notebooks/VAR_NVS_Train.ipynb         Legacy Colab driver
 scripts/prepare_dl3dv.py              download + scale + 1/8-split the 6 DL3DV-Benchmark scenes from HF
 scripts/hf_sync.py                    sync code / outputs with a private Hugging Face dataset repo
@@ -176,10 +178,10 @@ python -m vai_nvs.pipeline --gs_repo gaussian-splatting --data_root data/dl3dv -
 The individual stages can also be run on their own:
 
 ```bash
-python -m vai_nvs.train  --gs_repo gaussian-splatting --source <undistorted dir> --raw_dir phase1/<split>/<scene>/train --model_path <dir> [TrainConfig flags]
-python -m vai_nvs.render --gs_repo gaussian-splatting --model_path <dir> --test_poses <csv> --output_dir <dir> --raw_dir phase1/<split>/<scene>/train
-python -m vai_nvs.submission validate --submission outputs/<run>/submission.zip --data_root phase1/<split>
-python -m vai_nvs.metrics --run_dir outputs/<run> --data_root phase1   # (re-)score test renders -> test_per_image.csv
+python -m vai_nvs.train  --gs_repo gaussian-splatting --source <undistorted dir> --raw_dir data/dl3dv/<scene>/train --model_path <dir> [TrainConfig flags]
+python -m vai_nvs.render --gs_repo gaussian-splatting --model_path <dir> --test_poses <csv> --output_dir <dir> --raw_dir data/dl3dv/<scene>/train
+python -m vai_nvs.submission validate --submission outputs/<run>/submission.zip --data_root data/dl3dv
+python -m vai_nvs.metrics --run_dir outputs/<run> --data_root data   # (re-)score test renders -> test_per_image.csv
 ```
 
 ## Outputs and experiment records
@@ -217,14 +219,43 @@ compare held-out rows with the same `domain`: older runs were scored on COLMAP-u
 
 Held-out views are scored exactly like test views: a lens render compared with the original photo.
 
+## Results (51 runs on DL3DV-Benchmark)
+
+All 51 protocol runs (`7,000` iterations, $N_{\max}=2.5$M, `960×540` raw PNG, Tesla T4) are aggregated in [`results/`](results/).
+
+**Mild distortion (`6e11e7f4fea3`, `565553aa894b`; 86 test photos):**
+
+| Method | PSNR ↑ | SSIM ↑ | LPIPS ↓ | Score ↑ | #G (M) | Train (min) | Peak VRAM | Seeds |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| B0 COLMAP undist. | 27.90 ± 0.02 | 0.8958 ± 0.0008 | 0.1597 ± 0.0005 | 0.7723 ± 0.0004 | 0.43 | 7.7 | 3.31 GB | 3 |
+| B1 OpenCV bilinear | 28.53 | 0.9066 | 0.1376 | 0.7881 | 0.50 | 7.7 | 3.42 GB | 1 |
+| B2 OpenCV Lanczos | **28.55** | **0.9090** | 0.1266 | **0.7934** | 0.58 | 7.9 | 3.53 GB | 1 |
+| B3 raw as pinhole | 28.38 | 0.9061 | **0.1260** | 0.7917 | 0.62 | 8.5 | 1.63 GB | 1 |
+| **Ours (lens)** | 28.49 ± 0.08 | 0.9077 ± 0.0009 | 0.1268 ± 0.0004 | 0.7925 ± 0.0008 | 0.57 | 8.7 | **1.55 GB** | 3 |
+
+**Strong distortion (`ec1e44d4dc0f`, `7a9f97660be8`, `484c0aca40c1`; 123 test photos):**
+
+| Method | PSNR ↑ | SSIM ↑ | LPIPS ↓ | Score ↑ | #G (M) | Train (min) | Peak VRAM | Seeds |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| B0 COLMAP undist. | 26.07 ± 0.08 | 0.9030 ± 0.0003 | 0.1587 ± 0.0010 | 0.7639 ± 0.0010 | 0.42 | 7.7 | 3.26 GB | 3 |
+| B1 OpenCV bilinear | **28.06** | 0.9120 | 0.1398 | 0.7861 | 0.48 | 7.6 | 3.36 GB | 1 |
+| B2 OpenCV Lanczos | 27.94 | **0.9130** | 0.1271 | 0.7907 | 0.54 | 7.8 | 3.47 GB | 1 |
+| B3 raw as pinhole | 26.69 | 0.8892 | 0.1542 | 0.7652 | 0.54 | 8.1 | 1.54 GB | 1 |
+| **Ours (lens)** | 27.99 ± 0.03 | **0.9130 ± 0.0003** | **0.1265 ± 0.0006** | **0.7912 ± 0.0004** | 0.54 | 8.8 | **1.52 GB** | 3 |
+| A2 no pad | 27.57 | 0.9117 | 0.1292 | 0.7872 | 0.54 | 8.1 | 1.51 GB | 1 |
+| A3 bilinear warp | 27.99 | 0.9127 | 0.1320 | 0.7890 | 0.52 | 8.3 | 1.51 GB | 1 |
+
+Key findings:
+- **H1 (vs B0 COLMAP):** Ours wins on **98–99%** of test images (`ΔLPIPS = -0.0342` mild, `-0.0321` strong; `+0.62 / +1.92 dB` PSNR).
+- **H2 (vs B2 Lanczos-4):** High-order lossless undistortion closes nearly the entire perceptual gap (tied within `0.0006` LPIPS), while Ours edges out B2 on barrel scenes with **55% lower peak VRAM** (`1.52` vs `3.47 GB`) and zero duplicated undistorted images on disk.
+- **H3–H5:** On strong distortion, Ours beats raw-as-pinhole (B3) on **99.2%** of images (`-0.0270` LPIPS, `+1.25 dB` PSNR, concentrating at corners `b2–b3`); canvas padding adds **`+2.05 dB`** corner PSNR and bicubic warping saves **`-0.0048`** LPIPS over bilinear.
+
 ## Report and slides
 
-`paper/main.tex` (Springer LNCS) and `paper/slides.tex` (Beamer). They `\input` the generated tables and
-figures; anything not generated yet prints as *pending*. Build with `latexmk -pdf main.tex slides.tex`
-inside `paper/`, or upload `paper/` to Overleaf.
+`paper/main.tex` (Springer LNCS) and `paper/slides.tex` (Beamer) compile to `paper/main.pdf` and `paper/slides.pdf` using the generated tables and figures under `paper/tables/` and `paper/figures/`.
 
 ## License
 
 Our code is released for research and education. Because it builds on the Inria 3DGS code base, any use
-together with it must follow that code's non-commercial license. The competition data keeps the
-organisers' terms.
+together with it must follow that code's non-commercial license. The DL3DV-Benchmark data keeps its
+research terms of use.

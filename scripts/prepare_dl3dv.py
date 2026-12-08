@@ -176,8 +176,12 @@ def main() -> None:
         return
     token = load_hf_token()
     args.out.mkdir(parents=True, exist_ok=True)
-    for sc in args.scenes:
+    from vai_nvs import status
+
+    for i, sc in enumerate(args.scenes, 1):
+        status.report("dl3dv_download", scene=sc, progress=f"{i}/{len(args.scenes)}")
         prepare_scene(sc, args.out, args.cache, token, args.test_every)
+    status.report("dl3dv_ready", scenes=len(args.scenes))
 
 
 if __name__ == "__main__":
