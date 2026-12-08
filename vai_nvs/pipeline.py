@@ -15,6 +15,7 @@ from vai_nvs.metrics import evaluate_scene, mean_row
 from vai_nvs.preprocess_colmap import prepare_train_dir
 from vai_nvs.render import render_test_poses
 from vai_nvs.scenes import discover_scenes
+from vai_nvs import status
 from vai_nvs.submission import print_report, validate_submission_dir, zip_submission
 from vai_nvs.test_poses import load_test_poses
 from vai_nvs.train import CHECKPOINT_SAVED, TrainConfig, add_config_args, config_from_args, config_to_argv
@@ -106,23 +107,32 @@ def run_pipeline(
 
     for scene in scenes:
         model_path = models_root / scene.scene_id
-        if skip_train:
-            if not (model_path / "train_config.json").is_file():
-                raise FileNotFoundError(f"Missing trained model for {scene.scene_id}: {model_path}")
-        else:
-            source_dir = prepare_train_dir(scene.train_dir, colmap_exe=colmap_exe, interp=train_cfg.undistort_interp)
-            if train_cfg.depths:
-                make_depth_prior(gs_repo, source_dir)
-            summary = train_scene(gs_repo, source_dir, scene.train_dir, model_path, train_cfg, checkpoint_every, on_checkpoint)
-            print(f"{scene.scene_id}: {summary}")
-        poses = load_test_poses(scene.test_poses_csv)
-        render_test_poses(gs_repo, model_path, scene.test_poses_csv, renders_root / scene.scene_id,
-                          iteration=-1, save_extension=save_extension,
-                          raw_dir=scene.train_dir)
-        if scene.test_images_dir and save_extension is None:
-            m = mean_row(evaluate_scene(renders_root / scene.scene_id, scene.test_images_dir, [p.image_name for p in poses],
-                                        model_path / "test_per_image.csv"))
-            print(f"{scene.scene_id} test({len(poses)}): PSNR={m['psnr']:.2f} SSIM={m['ssim']:.4f} LPIPS={m['lpips']:.4f} Score={m['score']:.4f}")
+        status.report("pipeline_start", run=output_root.name, scene=scene.scene_id)
+        try:
+            if skip_train:
+                if not (model_path / "train_config.json").is_file():
+                    raise FileNotFoundError(f"Missing trained model for {scene.scene_id}: {model_path}")
+            else:
+                source_dir = prepare_train_dir(scene.train_dir, colmap_exe=colmap_exe, interp=train_cfg.undistort_interp)
+                if train_cfg.depths:
+                    make_depth_prior(gs_repo, source_dir)
+                summary = train_scene(gs_repo, source_dir, scene.train_dir, model_path, train_cfg, checkpoint_every, on_checkpoint)
+                print(f"{scene.scene_id}: {summary}")
+            poses = load_test_poses(scene.test_poses_csv)
+            render_test_poses(gs_repo, model_path, scene.test_poses_csv, renders_root / scene.scene_id,
+                              iteration=-1, save_extension=save_extension,
+                              raw_dir=scene.train_dir)
+            if scene.test_images_dir and save_extension is None:
+                m = mean_row(evaluate_scene(renders_root / scene.scene_id, scene.test_images_dir, [p.image_name for p in poses],
+                                            model_path / "test_per_image.csv"))
+                print(f"{scene.scene_id} test({len(poses)}): PSNR={m['psnr']:.2f} SSIM={m['ssim']:.4f} LPIPS={m['lpips']:.4f} Score={m['score']:.4f}")
+                status.report("pipeline_done", run=output_root.name, scene=scene.scene_id,
+                              lpips=round(m["lpips"], 4), psnr=round(m["psnr"], 2))
+            else:
+                status.report("pipeline_done", run=output_root.name, scene=scene.scene_id)
+        except Exception as exc:
+            status.report("pipeline_error", run=output_root.name, scene=scene.scene_id, error=repr(exc))
+            raise
 
     pose_map = {s.scene_id: load_test_poses(s.test_poses_csv) for s in scenes}
     print_report(validate_submission_dir(renders_root, pose_map))

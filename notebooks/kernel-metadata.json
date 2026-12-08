@@ -1,0 +1,18 @@
+{
+  "id": "nhpluxefats/dl3dv-3dgs-lens-train",
+  "title": "DL3DV 3DGS Lens Train",
+  "code_file": "DL3DV_Kaggle_Train.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [
+    "nhpluxefats/owdm-hf-token"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": [],
+  "machine_shape": "NvidiaTeslaT4"
+}

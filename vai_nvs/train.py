@@ -83,6 +83,7 @@ class TrainConfig:
     undistort_interp: str = "colmap"  # preprocess_colmap.UNDISTORT_INTERPS
     holdout_blocks: int = 0
     holdout_block_len: int = 6
+    data_device: str = "cpu"  # "cuda" keeps 960x540 train images in VRAM (~0.5-1.7 GB) to avoid per-iter PCIe copies
     seed: int = 0
 
 
@@ -205,9 +206,9 @@ def _upstream_params(cfg: TrainConfig, source_dir: Path, model_path: Path):
         "--densify_until_iter", str(cfg.densify_until_iter),
         "--depth_l1_weight_init", str(cfg.depth_l1_weight_init),
         "--depth_l1_weight_final", str(cfg.depth_l1_weight_final),
-        # GT images (+ depth maps) stay in host RAM and are copied per iteration (~15 MB, negligible);
-        # on cuda they cost 240 views x (15.7 + 5.2) MB ~= 5 GB of a 15 GB T4. Numerically identical.
-        "--data_device", "cpu",
+        # lens_distortion trains from raw_views, not upstream cam.original_image, so only put upstream images
+        # on cuda for pinhole runs (saves ~1.7 GB VRAM on T4). Numerically identical either way.
+        "--data_device", "cpu" if cfg.lens_distortion else cfg.data_device,
     ]
     argv += ["--white_background"] if cfg.white_background else []
     argv += ["--antialiasing"] if cfg.antialiasing else []
@@ -234,14 +235,14 @@ def _enforce_budget(gaussians, max_gaussians: int) -> None:
     gaussians.tmp_radii = None
 
 
-def load_raw_views(lens: Lens, raw_dir: Path, cams) -> Dict[str, Tuple[object, torch.Tensor]]:
-    """{image_name: (lens canvas camera at the upstream camera's pose, raw photo as uint8 (3,H,W) on CPU)}.
+def load_raw_views(lens: Lens, raw_dir: Path, cams, device: str = "cpu") -> Dict[str, Tuple[object, torch.Tensor]]:
+    """{image_name: (lens canvas camera at the upstream camera's pose, raw photo as uint8 (3,H,W) on `device`)}.
     Upstream cams hold COLMAP's undistorted (bilinear-resampled) copies; these are the originals."""
     views = {}
     for cam in cams:
         raw = torch.from_numpy(np.asarray(Image.open(raw_dir / "images" / cam.image_name).convert("RGB"))).permute(2, 0, 1).contiguous()
         assert raw.shape[1:] == (lens.height, lens.width), f"{cam.image_name}: {tuple(raw.shape[1:])} != camera {lens.height}x{lens.width}"
-        views[cam.image_name] = (lens.camera(cam.world_view_transform.T.cpu().numpy(), cam.image_name), raw)
+        views[cam.image_name] = (lens.camera(cam.world_view_transform.T.cpu().numpy(), cam.image_name), raw.to(device))
     return views
 
 
@@ -358,7 +359,8 @@ def train(gs_repo: Path | str, source_dir: Path | str, raw_dir: Path | str, mode
     print(f"train views: {len(train_cams)}  held-out: {len(holdout_cams)}")
     lens = make_lens(raw_dir, cfg)
     print(f"camera: canvas pad {lens.pad_x}x{lens.pad_y} px, vignette {'on' if lens.vignette is not None else 'off'}")
-    raw_views = load_raw_views(lens, raw_dir, holdout_cams + (train_cams if cfg.lens_distortion else []))
+    raw_views = load_raw_views(lens, raw_dir, holdout_cams + (train_cams if cfg.lens_distortion else []),
+                               device=cfg.data_device if cfg.lens_distortion else "cpu")
 
     background = torch.tensor([1.0] * 3 if dataset.white_background else [0.0] * 3, device="cuda")
     use_sparse_adam = opt.optimizer_type == "sparse_adam" and sparse_adam_available

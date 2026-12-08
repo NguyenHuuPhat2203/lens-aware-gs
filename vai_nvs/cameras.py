@@ -23,7 +23,7 @@ from PIL import Image
 from vai_nvs.preprocess_colmap import IMAGE_SUFFIXES, read_first_camera
 from vai_nvs.test_poses import TestPose
 
-_RADIAL_MODELS = {2: 1, 3: 2}  # SIMPLE_RADIAL (f,cx,cy,k), RADIAL (f,cx,cy,k1,k2) -> number of k's
+_DISTORTED_MODELS = {2, 3, 4}  # SIMPLE_RADIAL (f,cx,cy,k), RADIAL (f,cx,cy,k1,k2), OPENCV (fx,fy,cx,cy,k1,k2,p1,p2)
 
 
 @dataclass
@@ -162,7 +162,8 @@ class Lens:
     i covers [i, i+1), so its centre has coordinate i + 0.5.
     """
 
-    f: float
+    fx: float
+    fy: float
     cx: float
     cy: float
     width: int
@@ -182,21 +183,28 @@ class Lens:
         raw_dir = Path(raw_dir)
         cameras_bin = raw_dir / "sparse" / "0" / "cameras.bin"
         model_id, width, height, params = read_first_camera(cameras_bin)
-        if model_id not in _RADIAL_MODELS:
-            raise ValueError(f"{cameras_bin}: camera model {model_id} is not SIMPLE_RADIAL/RADIAL (competition data is)")
-        f, cx, cy = params[:3]
-        ks = params[3 : 3 + _RADIAL_MODELS[model_id]]
-        k1, k2 = (0.0, 0.0) if ignore_k else (ks[0], ks[1] if len(ks) > 1 else 0.0)
-        # invert the distortion per output pixel centre by fixed-point iteration: contraction ~|2k r^2|,
-        # converges for this data's k in [-0.115, +0.014]
+        if model_id not in _DISTORTED_MODELS:
+            raise ValueError(f"{cameras_bin}: camera model {model_id} is not SIMPLE_RADIAL/RADIAL/OPENCV")
+        if model_id == 4:
+            fx, fy, cx, cy, k1, k2, p1, p2 = params
+        else:
+            fx = fy = params[0]
+            cx, cy, k1 = params[1:4]
+            k2 = params[4] if model_id == 3 else 0.0
+            p1 = p2 = 0.0
+        if ignore_k:
+            k1 = k2 = p1 = p2 = 0.0
+        # invert the distortion per output pixel centre by fixed-point iteration: contraction ~|2k r^2|
         ys, xs = torch.meshgrid(torch.arange(height, dtype=torch.float64), torch.arange(width, dtype=torch.float64), indexing="ij")
-        xd, yd = (xs + 0.5 - cx) / f, (ys + 0.5 - cy) / f
+        xd, yd = (xs + 0.5 - cx) / fx, (ys + 0.5 - cy) / fy
         xu, yu = xd.clone(), yd.clone()
         for _ in range(20):
             r2 = xu * xu + yu * yu
-            scale = 1.0 + k1 * r2 + k2 * r2 * r2
-            xu, yu = xd / scale, yd / scale
-        sx, sy = xu * f + cx - 0.5, yu * f + cy - 0.5  # source pixel INDEX in the unpadded pinhole frame
+            rad = 1.0 + k1 * r2 + k2 * r2 * r2
+            dx = 2.0 * p1 * xu * yu + p2 * (r2 + 2.0 * xu * xu)
+            dy = p1 * (r2 + 2.0 * yu * yu) + 2.0 * p2 * xu * yu
+            xu, yu = (xd - dx) / rad, (yd - dy) / rad
+        sx, sy = xu * fx + cx - 0.5, yu * fy + cy - 0.5  # source pixel INDEX in the unpadded pinhole frame
         if pad:  # +2 px keeps the bicubic support on the canvas
             pad_x = int(np.ceil(max(0.0, -sx.min().item(), sx.max().item() - (width - 1)))) + 2
             pad_y = int(np.ceil(max(0.0, -sy.min().item(), sy.max().item() - (height - 1)))) + 2
@@ -209,11 +217,11 @@ class Lens:
         if circle is not None:
             ox, oy, radius, soft = circle
             vig = torch.sigmoid((radius - torch.hypot(xs - ox, ys - oy)) / soft)[None].float().to(device)
-        return cls(f, cx, cy, width, height, pad_x, pad_y, torch.stack([gx, gy], dim=-1)[None].float().to(device), vig, interp)
+        return cls(fx, fy, cx, cy, width, height, pad_x, pad_y, torch.stack([gx, gy], dim=-1)[None].float().to(device), vig, interp)
 
     def camera(self, w2c: np.ndarray, image_name: str = "", device: str = "cuda") -> Camera:
         """Pinhole camera of the padded canvas for a COLMAP world-to-camera matrix."""
-        return camera_from_w2c(w2c, self.f, self.f, self.cx + self.pad_x, self.cy + self.pad_y,
+        return camera_from_w2c(w2c, self.fx, self.fy, self.cx + self.pad_x, self.cy + self.pad_y,
                                self.width + 2 * self.pad_x, self.height + 2 * self.pad_y, image_name, device=device)
 
     def image(self, canvas: torch.Tensor) -> torch.Tensor:
@@ -320,4 +328,21 @@ def demo() -> None:
     assert flat[:, 0, 0].max() < 0.05 and flat[:, 120, 160].min() > 0.99  # the camera images the black corners
     no_cut = [np.full((240, 320, 3), 128, np.uint8), rng.uniform(60, 200, (240, 320, 3)).astype(np.uint8)]
     assert fit_vignette(photo_paths(scene(0.0, 320, 240, 300.0, no_cut) / "images"), 160.0, 120.0, 320, 240) is None
+
+    # OPENCV (model_id=4): forward(inverse(corner)) recovers the corner pixel centre
+    ocv = Path(tempfile.mkdtemp())
+    (ocv / "sparse" / "0").mkdir(parents=True)
+    (ocv / "images").mkdir()
+    fx_, fy_, cx_, cy_, k1_, k2_, p1_, p2_ = 12.0, 11.5, 10.0, 5.0, -0.065, 0.032, 0.001, -0.0005
+    (ocv / "sparse" / "0" / "cameras.bin").write_bytes(
+        struct.pack("<QiiQQ8d", 1, 1, 4, 20, 10, fx_, fy_, cx_, cy_, k1_, k2_, p1_, p2_))
+    Image.fromarray(np.full((10, 20, 3), 128, np.uint8)).save(ocv / "images" / "00.png")
+    ocv_lens = Lens.from_scene(ocv, device="cpu")
+    ux, uy = source_px(ocv_lens, 0, 0)
+    xu, yu = (ux + 0.5 - cx_) / fx_, (uy + 0.5 - cy_) / fy_
+    r2 = xu * xu + yu * yu
+    rad = 1.0 + k1_ * r2 + k2_ * r2 * r2
+    xd = xu * rad + 2 * p1_ * xu * yu + p2_ * (r2 + 2 * xu * xu)
+    yd = yu * rad + p1_ * (r2 + 2 * yu * yu) + 2 * p2_ * xu * yu
+    assert abs(xd * fx_ + cx_ - 0.5) < 1e-4 and abs(yd * fy_ + cy_ - 0.5) < 1e-4
     print("cameras.demo: OK")

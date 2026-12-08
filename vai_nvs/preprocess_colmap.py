@@ -111,21 +111,28 @@ def filter_sparse_model(src_sparse: Path, dst_sparse: Path, allowed_names: Set[s
 def undistort_maps(raw_cam: Tuple[int, int, int, Tuple[float, ...]], pinhole_cam: Tuple[int, int, int, Tuple[float, ...]]):
     """cv2.remap maps (float32 (H, W) x and y pixel indices into the raw photo) for every pixel of a pinhole
     camera: the raw pixel seeing the same ray. Cameras are read_first_camera tuples; raw = SIMPLE_RADIAL /
-    RADIAL, pinhole = SIMPLE_PINHOLE / PINHOLE. Pixel centre = index + 0.5, as colmap image_undistorter samples."""
+    RADIAL / OPENCV, pinhole = SIMPLE_PINHOLE / PINHOLE. Pixel centre = index + 0.5, as colmap image_undistorter samples."""
     import numpy as np
 
     model_id, _, _, p = raw_cam
-    if model_id not in (2, 3):
-        raise ValueError(f"raw camera model {model_id} is not SIMPLE_RADIAL/RADIAL")
-    f, cx, cy, k1 = p[:4]
-    k2 = p[4] if model_id == 3 else 0.0
+    if model_id == 4:
+        fx_r, fy_r, cx, cy, k1, k2, p1, p2 = p
+    elif model_id in (2, 3):
+        fx_r = fy_r = p[0]
+        cx, cy, k1 = p[1:4]
+        k2 = p[4] if model_id == 3 else 0.0
+        p1 = p2 = 0.0
+    else:
+        raise ValueError(f"raw camera model {model_id} is not SIMPLE_RADIAL/RADIAL/OPENCV")
     pid, w, h, q = pinhole_cam
     fx, fy, px, py = (q[0], q[0], q[1], q[2]) if pid == 0 else q
     u, v = np.meshgrid(np.arange(w) + 0.5, np.arange(h) + 0.5)
     x, y = (u - px) / fx, (v - py) / fy
     r2 = x * x + y * y
     s = 1.0 + k1 * r2 + k2 * r2 * r2
-    return (f * x * s + cx - 0.5).astype(np.float32), (f * y * s + cy - 0.5).astype(np.float32)
+    xd = x * s + 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x)
+    yd = y * s + p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * x * y
+    return (fx_r * xd + cx - 0.5).astype(np.float32), (fy_r * yd + cy - 0.5).astype(np.float32)
 
 
 def resample_undistorted(train_dir: Path, undist_dir: Path, out_dir: Path, interp: str) -> int:
@@ -143,7 +150,10 @@ def resample_undistorted(train_dir: Path, undist_dir: Path, out_dir: Path, inter
     for name in names:
         raw = np.asarray(Image.open(train_dir / "images" / name).convert("RGB"))
         out = cv2.remap(raw, mx, my, flag, borderMode=cv2.BORDER_CONSTANT)
-        Image.fromarray(out).save(out_dir / name, format="JPEG", quality=100, subsampling=0)
+        if name.lower().endswith(".png"):
+            Image.fromarray(out).save(out_dir / name)
+        else:
+            Image.fromarray(out).save(out_dir / name, format="JPEG", quality=100, subsampling=0)
     return len(names)
 
 
@@ -230,6 +240,9 @@ def prepare_train_dir(
     model_id = read_camera_model_id(cameras_bin)
     assert model_id in PINHOLE_MODEL_IDS, f"undistorter produced camera model id {model_id}"
     print(f"  undistorted: {len(list_image_names(output_dir / 'images'))} images -> {output_dir}")
+    from vai_nvs import status
+
+    status.report("colmap_undist_ok", scene=train_dir.parent.name, interp=interp)
     return output_dir
 
 
@@ -273,4 +286,6 @@ def demo() -> None:
     assert np.allclose(mx, np.arange(20)[None].repeat(10, 0)) and np.allclose(my, np.arange(10)[:, None].repeat(20, 1))  # k=0: identity
     mx, my = undistort_maps((2, 20, 10, (10.0, 10.0, 5.0, 0.05)), pin)
     assert mx[0, 0] < 0 < mx[4, 9] < 9.01 and abs(mx[0, 0] + mx[9, 19] - 19) < 1e-4  # pincushion; symmetric about 9.5
+    ox, oy = undistort_maps((4, 20, 10, (10.0, 10.0, 10.0, 5.0, 0.05, 0.0, 0.0, 0.0)), pin)
+    assert np.allclose(ox, mx) and np.allclose(oy, my)  # OPENCV with p1=p2=0 matches SIMPLE_RADIAL
     print("preprocess_colmap.demo: OK")

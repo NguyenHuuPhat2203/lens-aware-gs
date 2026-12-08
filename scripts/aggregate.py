@@ -52,7 +52,7 @@ LABELS = {
     "lens_bilinear": "A3 bilinear warp",
 }
 ORDER = list(LABELS)
-SPLIT_OF_ROLE = {"test": "test", "distorted": "holdout"}  # which images score each role (PROTOCOL.md)
+SPLIT_OF_ROLE = {"test": "test", "distorted": "test"}  # DL3DV: both mild (test) and strong (distorted) have real test GT
 
 
 def preset_of(method: str) -> str:
@@ -270,7 +270,7 @@ def qualitative_figure(outputs: Path, per_image: pd.DataFrame, scene: str, metho
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--outputs", type=Path, default=ROOT / "outputs")
-    p.add_argument("--data_root", type=Path, default=ROOT / "phase1", help="for GT images of the qualitative figure")
+    p.add_argument("--data_root", type=Path, default=ROOT / "data", help="for GT images of the qualitative figure")
     p.add_argument("--results", type=Path, default=ROOT / "results")
     p.add_argument("--paper", type=Path, default=ROOT / "paper")
     args = p.parse_args()
@@ -301,9 +301,9 @@ def main() -> None:
             print(pt[["win_rate", "d_lpips", "ci_lo", "ci_hi", "d_psnr"]].round(4))
         radial_figure(per_image, role, args.paper / "figures" / f"radial_{role}.pdf")
 
-    test = per_image[(per_image.role == "test") & (per_image.split == "test")]
-    for scene in sorted(test.scene.unique()):
-        methods = set(test[test.scene == scene].method)
+    scored = per_image[per_image.role.isin(("test", "distorted")) & (per_image.split == "test")]
+    for scene in sorted(scored.scene.unique()):
+        methods = set(scored[scored.scene == scene].method)
         split = SCENE_SPLIT_ROLE[scene][0]
         if {"lens_7k", "baseline_7k"} <= methods:
             qualitative_figure(args.outputs, per_image, scene, "lens_7k", "baseline_7k",

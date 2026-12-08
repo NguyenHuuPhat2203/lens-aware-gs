@@ -81,7 +81,7 @@ def render_test_poses(
                 cam = build_camera(pose)
             else:
                 assert (pose.width, pose.height) == (lens.width, lens.height) and np.allclose(
-                    (pose.fx, pose.fy, pose.cx, pose.cy), (lens.f, lens.f, lens.cx, lens.cy), atol=1e-3
+                    (pose.fx, pose.fy, pose.cx, pose.cy), (lens.fx, lens.fy, lens.cx, lens.cy), atol=1e-3
                 ), f"{pose.image_name}: test pose intrinsics != scene camera {raw_dir}"
                 cam = lens.camera(pose.world_to_camera)
             rgb = render(cam, gaussians, pipe, bg)["render"]

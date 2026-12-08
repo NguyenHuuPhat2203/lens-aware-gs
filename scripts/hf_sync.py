@@ -37,10 +37,13 @@ def load_env(path: Path = ROOT / ".env") -> dict[str, str]:
     return env
 
 
+CODE_PATTERNS = ["vai_nvs/*.py", "scripts/prepare_dl3dv.py", "requirements.txt"]
+
+
 def push_code(api: HfApi, repo: str) -> None:
     api.upload_folder(
-        repo_id=repo, repo_type="dataset", folder_path=ROOT / "vai_nvs", path_in_repo="vai_nvs",
-        ignore_patterns=["__pycache__/*"], commit_message="update vai_nvs",
+        repo_id=repo, repo_type="dataset", folder_path=ROOT, allow_patterns=CODE_PATTERNS,
+        delete_patterns=CODE_PATTERNS, commit_message="update code",
     )
 
 
