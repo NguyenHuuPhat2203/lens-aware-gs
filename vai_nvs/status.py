@@ -11,7 +11,7 @@ import os
 import time
 from datetime import datetime, timezone
 
-HF_REPO = os.environ.get("HF_REPO", "LuxeFats/Research")
+HF_REPO = os.environ.get("HF_REPO", "LuxeFats/Splatting")
 STATUS_BRANCH = "status"
 
 
